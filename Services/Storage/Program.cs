@@ -1,8 +1,10 @@
 using System.Text;
+using BuildingBlocks.Messaging;
 using Serilog;
 using Serilog.Events;
 using Serilog.Extensions.Hosting;
 using Serilog.Sinks.SystemConsole.Themes;
+using TiendaApi.Api.Consumers;
 using TiendaApi.Api.Infrastructures;
 
 // 📺 Salida por pantalla igual que el monolito (patrón SerilogConfig): consola
@@ -41,6 +43,10 @@ try {
     // Sirve /storage/{path} y las imágenes estáticas (/images/uploads/...).
     builder.Services.AddControllers();
     builder.Services.AddStorage();
+
+    // P3 · El consumidor del bus: recibe BorrarArchivo y borra el fichero
+    // a través de IStorageService (mismo camino que el endpoint interno HTTP).
+    builder.Services.AddTiendaMessaging(builder.Configuration, x => x.AddConsumer<BorrarArchivoConsumer>());
 
     WebApplication app = builder.Build();
 
