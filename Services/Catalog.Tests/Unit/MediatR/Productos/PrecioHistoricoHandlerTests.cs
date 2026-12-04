@@ -2,14 +2,15 @@ using FluentAssertions;
 using Moq;
 using TiendaApi.Api.Dtos.Productos;
 using TiendaApi.Api.MediatR.Productos.Notifications;
-using TiendaApi.Api.Services.Historial;
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 
 namespace TiendaApi.Tests.Unit.MediatR.Productos;
 
 /// <summary>
 ///     Tests de <see cref="PrecioHistoricoHandler" />: la semántica del dual-write de
-///     precios que el monolito hacía contra Cassandra y que ahora se delega a
-///     historical por Refit (fachada <see cref="IHistorialService" />).
+///     precios que el monolito hacía contra Cassandra y que ahora se PUBLICA
+///     en el bus (RabbitMQ) y consume el microservicio historical.
 ///     Reglas del monolito a preservar:
 ///     - Alta → punto de NACIMIENTO siempre.
 ///     - Actualización → punto SOLO si el precio cambió de verdad.
@@ -20,12 +21,12 @@ public class PrecioHistoricoHandlerTests {
 
     // Se recrean en [SetUp]: cada test parte de mocks limpios, sin arrastrar
     // invocaciones de los tests anteriores (NUnit reutiliza la instancia).
-    private Mock<IHistorialService> _historial = null!;
+    private Mock<IPublishEndpoint> _publish = null!;
 
     [SetUp]
     public void SetUp() {
-        _historial = new Mock<IHistorialService>();
-        _handler = new PrecioHistoricoHandler(_historial.Object);
+        _publish = new Mock<IPublishEndpoint>();
+        _handler = new PrecioHistoricoHandler(_publish.Object);
     }
 
     private static ProductoDto Producto(decimal precio) {
@@ -39,7 +40,7 @@ public class PrecioHistoricoHandlerTests {
     public async Task Handle_ProductoCreado_RegistraElPrecioDeNacimiento() {
         await _handler.Handle(new ProductoCreadoNotification(Producto(1299.99m)), CancellationToken.None);
 
-        _historial.Verify(h => h.RegistrarPrecioAsync(7, 1299.99d), Times.Once);
+        _publish.Verify(p => p.Publish(It.Is<RegistrarPrecioHistorico>(m => m.ProductoId == 7 && m.Precio == 1299.99m)), Times.Once);
     }
 
     [Test]
@@ -47,7 +48,7 @@ public class PrecioHistoricoHandlerTests {
         await _handler.Handle(new ProductoActualizadoNotification(
             Producto(999.99m), 1299.99m), CancellationToken.None);
 
-        _historial.Verify(h => h.RegistrarPrecioAsync(7, 999.99d), Times.Once);
+        _publish.Verify(p => p.Publish(It.Is<RegistrarPrecioHistorico>(m => m.ProductoId == 7 && m.Precio == 999.99m)), Times.Once);
     }
 
     [Test]
@@ -56,12 +57,12 @@ public class PrecioHistoricoHandlerTests {
         await _handler.Handle(new ProductoActualizadoNotification(
             Producto(1299.99m), 1299.99m), CancellationToken.None);
 
-        _historial.Verify(h => h.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<double>()), Times.Never);
+        _publish.Verify(p => p.Publish(It.IsAny<RegistrarPrecioHistorico>()), Times.Never);
     }
 
     [Test]
     public async Task Handle_ServicioNoDisponible_NoPropagaLaExcepcion() {
-        _historial.Setup(h => h.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<double>()))
+        _publish.Setup(p => p.Publish(It.IsAny<RegistrarPrecioHistorico>()))
             .ThrowsAsync(new InvalidOperationException("historical caído"));
 
         Func<Task> act = async () => await _handler.Handle(
