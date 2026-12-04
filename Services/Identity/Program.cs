@@ -2,6 +2,8 @@ using System.Text;
 using BuildingBlocks.Http;
 using BuildingBlocks.Jwt;
 using BuildingBlocks.Messaging;
+using MassTransit;
+using MassTransit.EntityFrameworkCoreIntegration;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Refit;
@@ -90,7 +92,15 @@ try {
     // (P2 · RabbitMQ + MassTransit); Historical sigue por REST con Refit
     // (direcciones Services:* — en Docker, el nombre del contenedor; en
     // desarrollo, localhost).
-    builder.Services.AddTiendaMessaging(builder.Configuration);
+    builder.Services.AddTiendaMessaging(builder.Configuration, x => {
+        // P5 - Outbox EF: si el broker esta caido, el mensaje espera en la
+        // tabla outbox y lo entrega el delivery service al recuperarse.
+        x.AddEntityFrameworkOutbox<TiendaDbContext>(o => {
+            o.QueryDelay = TimeSpan.FromSeconds(1);
+            o.UsePostgres();
+            o.UseBusOutbox();
+        });
+    });
     builder.Services.AddRefitClient<IHistorialApi>()
         .ConfigureHttpClient(c => c.BaseAddress =
             new Uri(builder.Configuration["Services:Historical"] ?? "http://localhost:5103"))

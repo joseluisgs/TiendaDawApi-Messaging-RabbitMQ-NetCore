@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using MassTransit;
+using MassTransit.EntityFrameworkCoreIntegration;
 using Microsoft.EntityFrameworkCore;
 using TiendaApi.Api.Data.Interceptors;
 using TiendaApi.Api.Models;
@@ -36,6 +38,9 @@ public class TiendaDbContext : IdentityDbContext<User, IdentityRole<long>, long>
     /// <summary>Mapeo de usuarios y logins externos (idéntico al monolito).</summary>
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.AddInboxStateEntity();
+        modelBuilder.AddOutboxMessageEntity();
+        modelBuilder.AddOutboxStateEntity();
 
         modelBuilder.Entity<User>(entity => {
             entity.ToTable("users");

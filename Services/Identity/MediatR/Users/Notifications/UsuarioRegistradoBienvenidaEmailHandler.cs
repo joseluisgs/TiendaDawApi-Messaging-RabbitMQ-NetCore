@@ -1,6 +1,7 @@
 using BuildingBlocks.Messaging.Contracts;
 using MassTransit;
 using MediatR;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Services.Email;
 
 namespace TiendaApi.Api.MediatR.Users.Notifications;
@@ -12,7 +13,7 @@ namespace TiendaApi.Api.MediatR.Users.Notifications;
 ///     (RabbitMQ): aquí solo se compone el mensaje y se publica; si el broker no
 ///     responde, el registro no falla (mejor esfuerzo, como el monolito con SMTP caído).
 /// </summary>
-public class UsuarioRegistradoBienvenidaEmailHandler(IPublishEndpoint publishEndpoint)
+public class UsuarioRegistradoBienvenidaEmailHandler(IPublishEndpoint publishEndpoint, TiendaDbContext dbContext)
     : INotificationHandler<UsuarioRegistradoNotification> {
     /// <inheritdoc />
     public async Task Handle(UsuarioRegistradoNotification notification, CancellationToken cancellationToken) {
@@ -26,6 +27,8 @@ public class UsuarioRegistradoBienvenidaEmailHandler(IPublishEndpoint publishEnd
                 "¡ Bienvenido a Tienda DAW",
                 body,
                 true));
+            // P5: persiste la fila del outbox (el delivery service la enviara al broker).
+            await dbContext.SaveChangesAsync();
         } catch (Exception) {
             // Mejor esfuerzo: como el monolito, un email que no se puede pedir
             // no debe romper el alta del usuario.

@@ -27,4 +27,8 @@
         <PackageReference Include="Swashbuckle.AspNetCore"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <PackageReference Include="MassTransit.MongoDB"/>
+    </ItemGroup>
+
 </Project>

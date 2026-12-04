@@ -4,6 +4,8 @@ using TiendaApi.Api.Dtos.Productos;
 using TiendaApi.Api.MediatR.Productos.Notifications;
 using BuildingBlocks.Messaging.Contracts;
 using MassTransit;
+using Microsoft.EntityFrameworkCore;
+using TiendaApi.Api.Data;
 
 namespace TiendaApi.Tests.Unit.MediatR.Productos;
 
@@ -23,10 +25,19 @@ public class PrecioHistoricoHandlerTests {
     // invocaciones de los tests anteriores (NUnit reutiliza la instancia).
     private Mock<IPublishEndpoint> _publish = null!;
 
+    // El handler persiste la fila del outbox tras publicar (P5): en unit test
+    // basta con un SaveChanges mockeado, sin proveedor de BD real.
+    private static CatalogDbContext ContextoOutbox() {
+        var opciones = new DbContextOptionsBuilder<CatalogDbContext>().Options;
+        var contexto = new Mock<CatalogDbContext>(opciones);
+        contexto.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        return contexto.Object;
+    }
+
     [SetUp]
     public void SetUp() {
         _publish = new Mock<IPublishEndpoint>();
-        _handler = new PrecioHistoricoHandler(_publish.Object);
+        _handler = new PrecioHistoricoHandler(_publish.Object, ContextoOutbox());
     }
 
     private static ProductoDto Producto(decimal precio) {

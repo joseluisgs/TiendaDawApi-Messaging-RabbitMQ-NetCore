@@ -11,8 +11,14 @@ public static class MediatRConfig {
     /// </summary>
     public static IServiceCollection AddMediatRHandlers(this IServiceCollection services) {
         Log.Information("📨 Registrando MediatR — CQRS Handlers y Notification Handlers...");
-        services.AddMediatR(cfg =>
-            cfg.RegisterServicesFromAssemblyContaining<Program>());
+        services.AddMediatR(cfg => {
+            cfg.RegisterServicesFromAssemblyContaining<Program>();
+            // P5 · transacción única de MongoDB para los Commands: negocio y
+            // outbox comparten el mismo commit (patrón del Sample-Outbox oficial
+            // de MassTransit). Las queries quedan fuera (el behavior solo
+            // envuelve peticiones que terminan en "Command").
+            cfg.AddOpenBehavior(typeof(TransactionBehavior<,>));
+        });
         return services;
     }
 }

@@ -1,4 +1,6 @@
 using FluentAssertions;
+using MassTransit.MongoDbIntegration;
+using Moq;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -21,7 +23,7 @@ public class PedidosRepositoryIntegrationTests {
     public void Setup() {
         // GetMongoDatabase hace drop: cada test arranca de colección vacía.
         _database = AssemblyContainerFixture.GetMongoDatabase(DatabaseName);
-        _repo = new PedidosNativeRepository(_database, NullLogger<PedidosNativeRepository>.Instance);
+        _repo = new PedidosNativeRepository(_database, new Mock<MongoDbContext>().Object, NullLogger<PedidosNativeRepository>.Instance);
     }
 
     private const string DatabaseName = "it_orders_repo";
