@@ -13,4 +13,9 @@
         <PackageReference Include="Serilog.Sinks.Console"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- P4: contratos de mensajería (RegistrarPrecioHistorico) + AddTiendaMessaging -->
+        <ProjectReference Include="..\..\BuildingBlocks\BuildingBlocks.csproj"/>
+    </ItemGroup>
+
 </Project>

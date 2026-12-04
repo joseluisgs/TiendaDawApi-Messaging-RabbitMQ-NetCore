@@ -3,6 +3,8 @@ using Serilog;
 using Serilog.Events;
 using Serilog.Extensions.Hosting;
 using Serilog.Sinks.SystemConsole.Themes;
+using BuildingBlocks.Messaging;
+using TiendaApi.Api.Consumers;
 using TiendaApi.Api.Data.Seed.Cassandra;
 using TiendaApi.Api.Infrastructures;
 using TiendaApi.Api.Repositories.Historial;
@@ -46,6 +48,10 @@ try {
     builder.Services.AddScoped<CassandraSeeder>();
     builder.Services.AddScoped<IHistorialRepository, CassandraHistorialRepository>();
     builder.Services.AddScoped<IHistorialService, HistorialService>();
+
+    // P4 · El consumidor del bus: recibe RegistrarPrecioHistorico y escribe
+    // el punto de precio en Cassandra (misma ruta que el endpoint interno HTTP).
+    builder.Services.AddTiendaMessaging(builder.Configuration, x => x.AddConsumer<RegistrarPrecioHistoricoConsumer>());
     builder.Services.AddControllers();
 
     WebApplication app = builder.Build();
