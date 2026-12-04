@@ -56,6 +56,13 @@ x-jwt: &jwt
   Jwt__Audience: ${JWT_AUDIENCE:-TiendaApi}
   Jwt__ExpireMinutes: ${JWT_EXPIRE_MINUTES:-60}
 
+# Broker de mensajería (comandos y eventos): host/credenciales compartidos por
+# los 6 servicios que publican o consumen mensajes (fase A).
+x-messaging: &messaging
+  Messaging__Host: rabbitmq://rabbitmq
+  Messaging__Username: ${RABBITMQ_USER:-admin}
+  Messaging__Password: ${RABBITMQ_PASSWORD:-admin123}
+
 services:
   # ============================ Infraestructura =============================
   postgres:
@@ -92,6 +99,10 @@ services:
   mongodb:
     image: mongo:7.0
     container_name: tienda-mongodb
+    # ReplSet de UN nodo: requisito de las transacciones de MongoDB (outbox
+    # de MassTransit en Orders, P5). Con authorization + replSet, mongod exige
+    # keyFile: se genera (y se deja en chmod 400) en el entrypoint antes de arrancar.
+    entrypoint: ["/bin/bash", "-c", "printf 'TiendaMessagingRs0Keyfile0123456789abcdef' > /tmp/mongo-keyfile && chown mongodb:mongodb /tmp/mongo-keyfile && chmod 400 /tmp/mongo-keyfile && exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /tmp/mongo-keyfile"]
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-admin123}
@@ -117,6 +128,48 @@ services:
         reservations:
           cpus: '${MONGO_CPUS_RESERVED:-0.5}'
           memory: "${MONGO_MEMORY_RESERVED:-256M}"
+    logging: *logging
+
+  # Inicializa el replSet rs0 de MongoDB (idempotente: si ya existe, no hace nada).
+  mongo-init:
+    image: mongo:7.0
+    container_name: tienda-mongo-init
+    depends_on:
+      mongodb: { condition: service_healthy }
+    restart: "no"
+    entrypoint: >
+      mongosh mongodb:27017 -u "${MONGO_ROOT_USER:-admin}" -p "${MONGO_ROOT_PASSWORD:-admin123}" --authenticationDatabase admin --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongodb:27017" }] }).ok }'
+    networks:
+      - tienda-network
+    logging: *logging
+
+  # Broker de mensajería de la fase A. SOLO red interna: sin puertos publicados
+  # (regla del proyecto: solo el gateway publica).
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: tienda-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-admin123}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - tienda-network
+    deploy:
+      resources:
+        limits:
+          cpus: '${RABBITMQ_CPUS:-0.5}'
+          memory: "${RABBITMQ_MEMORY:-256M}"
+        reservations:
+          cpus: '${RABBITMQ_CPUS_RESERVED:-0.25}'
+          memory: "${RABBITMQ_MEMORY_RESERVED:-128M}"
     logging: *logging
 
   redis:
@@ -229,7 +282,7 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-identity
     environment:
-      <<: *jwt
+      <<: [*jwt, *messaging]
       ConnectionStrings__DefaultConnection: Host=postgres;Database=identity_db;Username=${POSTGRES_USER:-admin};Password=${POSTGRES_PASSWORD:-admin123}
       # OAuth 2.0 (identity es el único que abre puertas externas).
       Auth__Google__Enabled: ${AUTH_GOOGLE_ENABLED:-false}
@@ -244,6 +297,7 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
 
   storage:
     <<: *dotnet
@@ -254,7 +308,10 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-storage
     environment:
+      <<: *messaging
       Storage__MaxFileSize: ${STORAGE_MAX_FILE_SIZE:-5242880}
+    depends_on:
+      rabbitmq: { condition: service_healthy }
     volumes:
       # Subida de imágenes (Storage:UploadPath=images/uploads en appsettings).
       - tienda-images:/app/wwwroot/images/uploads
@@ -268,8 +325,11 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-historical
     # Host de Cassandra (cassandra:9042): appsettings.Production.json.
+    environment:
+      <<: *messaging
     depends_on:
       cassandra: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
 
   email:
     <<: *dotnet
@@ -280,6 +340,7 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-email
     environment:
+      <<: *messaging
       Smtp__Host: ${SMTP_HOST:-smtp.gmail.com}
       Smtp__Port: ${SMTP_PORT:-587}
       # Vacíos → el servicio degrada (no envía) en vez de fallar el arranque.
@@ -288,6 +349,8 @@ services:
       Smtp__FromEmail: ${SMTP_FROM_EMAIL:-noreply@tienda.com}
       Smtp__FromName: ${SMTP_FROM_NAME:-TiendaApi Notifications}
       Smtp__AdminEmail: ${SMTP_ADMIN_EMAIL:-admin@tienda.com}
+    depends_on:
+      rabbitmq: { condition: service_healthy }
 
   catalog:
     <<: *dotnet
@@ -298,12 +361,14 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-catalog
     environment:
-      <<: *jwt
+      <<: [*jwt, *messaging]
       ConnectionStrings__DefaultConnection: Host=postgres;Database=catalog_db;Username=${POSTGRES_USER:-admin};Password=${POSTGRES_PASSWORD:-admin123}
       MongoDbSettings__ConnectionString: mongodb://${MONGO_ROOT_USER:-admin}:${MONGO_ROOT_PASSWORD:-admin123}@mongodb:27017/${MONGO_DB:-tienda}?authSource=admin&retryWrites=true&retryReads=true
     depends_on:
       postgres: { condition: service_healthy }
       mongodb: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      mongo-init: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
 
   orders:
@@ -315,11 +380,13 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-orders
     environment:
-      <<: *jwt
+      <<: [*jwt, *messaging]
       MongoDbSettings__ConnectionString: mongodb://${MONGO_ROOT_USER:-admin}:${MONGO_ROOT_PASSWORD:-admin123}@mongodb:27017/orders_db?authSource=admin&retryWrites=true&retryReads=true
     depends_on:
       mongodb: { condition: service_healthy }
+      mongo-init: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
 
   statistics:
     <<: *dotnet
@@ -369,4 +436,6 @@ volumes:
   cassandra-data:
     driver: local
   tienda-images:
+    driver: local
+  rabbitmq-data:
     driver: local
