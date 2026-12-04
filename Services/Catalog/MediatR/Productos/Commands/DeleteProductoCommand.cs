@@ -1,4 +1,6 @@
+using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
+using MassTransit;
 using MediatR;
 using Microsoft.AspNetCore.OutputCaching;
 using Serilog;
@@ -9,7 +11,6 @@ using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Productos;
 using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Productos;
-using TiendaApi.Api.Services.Storage;
 
 namespace TiendaApi.Api.MediatR.Productos.Commands;
 
@@ -24,7 +25,7 @@ public record DeleteProductoCommand(long Id)
 /// </summary>
 public class DeleteProductoCommandHandler(
     IProductoRepository repository,
-    IStorageApi storageApi,
+    IPublishEndpoint publishEndpoint,
     IMediator mediator,
     ICacheService cacheService,
     IOutputCacheStore outputCacheStore)
@@ -40,12 +41,14 @@ public class DeleteProductoCommandHandler(
         long categoriaId = producto.CategoriaId;
 
         if (producto.IsLocalImage() && !string.IsNullOrWhiteSpace(producto.Imagen)) {
-            // 🎓 El fichero vive en storage (dueño): se le pide borrarlo por Refit.
-            // Si no responde, el producto se elimina igual (mejor esfuerzo).
+            // 🎓 El fichero vive en storage (dueño): se le pide borrarlo por el BUS
+            // (P3 · RabbitMQ). Si el broker no responde, el producto se elimina
+            // igual (mejor esfuerzo); si el mensaje sale, el consumidor de storage
+            // lo borra aunque catalog falle después (el borrado es idempotente).
             try {
-                await storageApi.DeleteAsync(producto.Imagen);
+                await publishEndpoint.Publish(new BorrarArchivo(producto.Imagen));
             } catch (Exception ex) {
-                Log.Warning(ex, "storage no disponible: no se borró la imagen {Imagen} del producto {Id}",
+                Log.Warning(ex, "el bus no disponible: no se publicó el borrado de la imagen {Imagen} del producto {Id}",
                     producto.Imagen, request.Id);
             }
         }
