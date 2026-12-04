@@ -156,7 +156,7 @@ if ($SinReset) {
     Write-Host "=== 3) BASES DE DATOS (sin reset: solo levantar) ==="
     docker compose -f docker-compose.local.yml up -d
     if ($LASTEXITCODE -ne 0) { Write-Host "  FALLO: docker compose up"; exit 1 }
-    foreach ($puerto in @(5432, 27017, 9042)) {
+    foreach ($puerto in @(5432, 27017, 9042, 5672)) {
         if (Esperar-Puerto $puerto 90) { Log (":" + $puerto + " OK") }
         else { Write-Host ("  FALLO: :" + $puerto + " no responde"); exit 1 }
     }
@@ -164,11 +164,28 @@ if ($SinReset) {
     Write-Host "=== 3) BASES DE DATOS (reset completo con Reset-Database.ps1) ==="
     & (Join-Path $repo "Reset-Database.ps1")
     if ($LASTEXITCODE -ne 0) { Write-Host ("  AVISO: Reset-Database devolvio " + $LASTEXITCODE) }
-    foreach ($puerto in @(5432, 27017)) {
+    foreach ($puerto in @(5432, 27017, 5672)) {
         if (Esperar-Puerto $puerto 90) { Log (":" + $puerto + " OK") }
         else { Write-Host ("  FALLO: :" + $puerto + " no responde"); exit 1 }
     }
 }
+
+# mongo replSet (requisito del outbox, fase A): iniciar rs0 ANTES de los servicios.
+# En local los servicios corren en el host (fuera del compose), asi que el
+# mongo-init del compose no los cubre: aqui se espera y se inicia si hace falta.
+Log "esperando replSet rs0 de MongoDB..."
+$t0 = Get-Date
+$replOk = $false
+while (((Get-Date) - $t0).TotalSeconds -lt 60) {
+    $initEval = "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0', members:[{_id:0, host:'mongodb:27017'}]}).ok }"
+    docker exec tienda-local-mongodb mongosh -u admin -p admin123 --authenticationDatabase admin --quiet --eval $initEval *> $null
+    $estadoEval = "try { rs.status().ok } catch (e) { 0 }"
+    $estado = docker exec tienda-local-mongodb mongosh -u admin -p admin123 --authenticationDatabase admin --quiet --eval $estadoEval
+    if ((("$estado") -replace '\s','') -eq '1') { $replOk = $true; break }
+    Start-Sleep -Seconds 3
+}
+if (-not $replOk) { Write-Host "  FALLO: replSet de MongoDB no se inicializo en 60s"; exit 1 }
+Log "replSet rs0 OK"
 
 # ---------- 4) servicios uno a uno ----------
 Write-Host ""

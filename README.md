@@ -41,7 +41,7 @@ docker-compose.*.yml   Infraestructura (desarrollo y producción)
 ## Puesta en marcha
 
 ```bash
-# 1. Infraestructura (PostgreSQL, MongoDB, Cassandra)
+# 1. Infraestructura (PostgreSQL, MongoDB, Cassandra y RabbitMQ)
 docker compose -f docker-compose.local.yml up -d
 
 # 2. Arrancar los servicios en local (ver Start-Api.ps1)
