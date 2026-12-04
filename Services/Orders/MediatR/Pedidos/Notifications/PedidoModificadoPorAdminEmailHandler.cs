@@ -1,3 +1,5 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using MediatR;
 using Serilog;
 using TiendaApi.Api.Dtos.Pedidos;
@@ -9,7 +11,7 @@ namespace TiendaApi.Api.MediatR.Pedidos.Notifications;
 ///     Handler que avisa al CLIENTE cuando un administrador modifica los datos
 ///     de su pedido (sin cambio de estado).
 /// </summary>
-public class PedidoModificadoPorAdminEmailHandler(IEmailApi emailService)
+public class PedidoModificadoPorAdminEmailHandler(IPublishEndpoint publishEndpoint)
     : INotificationHandler<PedidoModificadoPorAdminNotification> {
     /// <inheritdoc />
     public async Task Handle(PedidoModificadoPorAdminNotification notification, CancellationToken cancellationToken) {
@@ -23,14 +25,14 @@ public class PedidoModificadoPorAdminEmailHandler(IEmailApi emailService)
             destinatario.NombreCompleto);
 
         try {
-            await emailService.EnqueueAsync(new EmailRequest(destinatario.Email,
+            await publishEndpoint.Publish(new EnviarEmail(destinatario.Email,
                 $"✏️ Tu pedido #{notification.Pedido.Id} ha sido modificado",
                 EmailTemplates.CreateBase($"Pedido #{notification.Pedido.Id} modificado", content), true));
             Log.Information("📧 [EMAIL] Aviso de modificación encolado para el cliente: {PedidoId} -> {Email}",
                 notification.Pedido.Id, destinatario.Email);
         } catch (Exception ex) {
             // 📧 Mejor esfuerzo: email caído NO rompe la operación del pedido.
-            Log.Warning(ex, "PedidoModificadoPorAdminEmailHandler: email-service no disponible, no se encoló el aviso");
+            Log.Warning(ex, "PedidoModificadoPorAdminEmailHandler: el bus no disponible, no se encoló el aviso");
         }
     }
 }

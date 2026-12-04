@@ -1,3 +1,5 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using MediatR;
 using Serilog;
 using TiendaApi.Api.Services.Email;
@@ -8,7 +10,7 @@ namespace TiendaApi.Api.MediatR.Pedidos.Notifications;
 ///     Handler que envía un email al admin cuando un usuario cancela su pedido.
 /// </summary>
 public class PedidoCanceladoEmailHandler(
-    IEmailApi emailService,
+    IPublishEndpoint publishEndpoint,
     IConfiguration configuration)
     : INotificationHandler<PedidoCanceladoNotification> {
     /// <summary>
@@ -27,16 +29,16 @@ public class PedidoCanceladoEmailHandler(
         );
         string body = EmailTemplates.CreateBase("Pedido Cancelado por Usuario", content);
 
-        var emailMessage = new EmailRequest(adminEmail, $"📧 Pedido #{notification.PedidoId} Cancelado por Usuario",
+        var emailMessage = new EnviarEmail(adminEmail, $"📧 Pedido #{notification.PedidoId} Cancelado por Usuario",
             body, true);
 
         try {
-            await emailService.EnqueueAsync(emailMessage);
+            await publishEndpoint.Publish(emailMessage);
             Log.Information("📧 [EMAIL] Notificación enviada: Pedido cancelado por usuario ID={PedidoId}",
                 notification.PedidoId);
         } catch (Exception ex) {
             // 📧 Mejor esfuerzo: email caído NO rompe la operación del pedido.
-            Log.Warning(ex, "PedidoCanceladoEmailHandler: email-service no disponible, no se encoló el aviso");
+            Log.Warning(ex, "PedidoCanceladoEmailHandler: el bus no disponible, no se encoló el aviso");
         }
     }
 }

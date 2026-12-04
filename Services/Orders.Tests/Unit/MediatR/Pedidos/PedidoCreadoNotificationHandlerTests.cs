@@ -1,4 +1,6 @@
+using BuildingBlocks.Messaging.Contracts;
 using FluentAssertions;
+using MassTransit;
 using Microsoft.Extensions.Configuration;
 using Moq;
 using TiendaApi.Api.Dtos.Pedidos;
@@ -10,7 +12,7 @@ namespace TiendaApi.Tests.Unit.MediatR.Pedidos;
 public class PedidoCreadoNotificationHandlerTests {
     [Test]
     public async Task PedidoCreadoEmailHandler_EnviaEmailAlAdmin() {
-        var emailService = new Mock<IEmailApi>();
+        var publishEndpoint = new Mock<IPublishEndpoint>();
         var configuration = new Mock<IConfiguration>();
         configuration.Setup(c => c["Smtp:AdminEmail"]).Returns("admin@tienda.com");
 
@@ -31,18 +33,18 @@ public class PedidoCreadoNotificationHandlerTests {
         var pedido = new PedidoDto("PED-2024-0001", 1, destinatario, items, 1000m, "Pendiente", null, DateTime.UtcNow);
 
         var notification = new PedidoCreadoNotification(pedido);
-        var handler = new PedidoCreadoEmailHandler(emailService.Object, configuration.Object);
+        var handler = new PedidoCreadoEmailHandler(publishEndpoint.Object, configuration.Object);
 
         await handler.Handle(notification, CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.Is<EmailRequest>(m =>
+        publishEndpoint.Verify(e => e.Publish(It.Is<EnviarEmail>(m =>
             m.To == "admin@tienda.com" &&
             m.Subject.Contains("PED-2024-0001"))), Times.Once);
     }
 
     [Test]
     public async Task PedidoCreadoEmailHandler_NoEnviaSiNoHayAdminEmail() {
-        var emailService = new Mock<IEmailApi>();
+        var publishEndpoint = new Mock<IPublishEndpoint>();
         var configuration = new Mock<IConfiguration>();
         configuration.Setup(c => c["Smtp:AdminEmail"]).Returns((string?)null);
 
@@ -53,11 +55,11 @@ public class PedidoCreadoNotificationHandlerTests {
         var pedido = new PedidoDto("PED-2024-0001", 1, destinatario, items, 10m, "Pendiente", null, DateTime.UtcNow);
 
         var notification = new PedidoCreadoNotification(pedido);
-        var handler = new PedidoCreadoEmailHandler(emailService.Object, configuration.Object);
+        var handler = new PedidoCreadoEmailHandler(publishEndpoint.Object, configuration.Object);
 
         await handler.Handle(notification, CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.IsAny<EmailRequest>()), Times.Never);
+        publishEndpoint.Verify(e => e.Publish(It.IsAny<EnviarEmail>()), Times.Never);
     }
 
     [Test]
@@ -79,7 +81,7 @@ public class PedidoCreadoNotificationHandlerTests {
     public async Task PedidoCreadoClienteEmailHandler_EnviaConfirmacionAlCliente() {
         // 🎓 Antes solo se avisaba al admin (PedidoCreadoEmailHandler) y el
         // cliente que hizo el pedido no recibía ningún email.
-        var emailService = new Mock<IEmailApi>();
+        var publishEndpoint = new Mock<IPublishEndpoint>();
 
         var destinatario = new DestinatarioDto {
             NombreCompleto = "María García",
@@ -89,11 +91,11 @@ public class PedidoCreadoNotificationHandlerTests {
         var items = new List<PedidoItemDto> { new(1, "Laptop", 1, 1000m, 1000m) };
         var pedido = new PedidoDto("PED-2024-0001", 1, destinatario, items, 1000m, "Pendiente", null, DateTime.UtcNow);
 
-        var handler = new PedidoCreadoClienteEmailHandler(emailService.Object);
+        var handler = new PedidoCreadoClienteEmailHandler(publishEndpoint.Object);
 
         await handler.Handle(new PedidoCreadoNotification(pedido), CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.Is<EmailRequest>(m =>
+        publishEndpoint.Verify(e => e.Publish(It.Is<EnviarEmail>(m =>
             m.To == "maria@test.com" &&
             m.Subject.Contains("PED-2024-0001") &&
             m.Subject.Contains("confirmado"))), Times.Once);
@@ -101,7 +103,7 @@ public class PedidoCreadoNotificationHandlerTests {
 
     [Test]
     public async Task PedidoCreadoClienteEmailHandler_NoEnviaSiElDestinatarioNoTieneEmail() {
-        var emailService = new Mock<IEmailApi>();
+        var publishEndpoint = new Mock<IPublishEndpoint>();
 
         var destinatario = new DestinatarioDto {
             NombreCompleto = "María García",
@@ -111,10 +113,10 @@ public class PedidoCreadoNotificationHandlerTests {
         var items = new List<PedidoItemDto> { new(1, "Laptop", 1, 1000m, 1000m) };
         var pedido = new PedidoDto("PED-2024-0001", 1, destinatario, items, 1000m, "Pendiente", null, DateTime.UtcNow);
 
-        var handler = new PedidoCreadoClienteEmailHandler(emailService.Object);
+        var handler = new PedidoCreadoClienteEmailHandler(publishEndpoint.Object);
 
         await handler.Handle(new PedidoCreadoNotification(pedido), CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.IsAny<EmailRequest>()), Times.Never);
+        publishEndpoint.Verify(e => e.Publish(It.IsAny<EnviarEmail>()), Times.Never);
     }
 }

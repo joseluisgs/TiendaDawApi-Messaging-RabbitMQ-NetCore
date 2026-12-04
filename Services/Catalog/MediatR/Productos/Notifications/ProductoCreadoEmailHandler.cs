@@ -1,3 +1,5 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using MediatR;
 using Serilog;
 using TiendaApi.Api.Dtos.Productos;
@@ -7,12 +9,12 @@ namespace TiendaApi.Api.MediatR.Productos.Notifications;
 
 /// <summary>
 ///     Handler que envía un email al administrador cuando se crea un producto.
-///     🎓 En el monolito encolaba el email en el propio proceso; aquí lo manda por
-///     Refit a <b>email</b> (dueño de la cola SMTP). Si el servicio no responde, la
-///     creación del producto NO falla: mejor esfuerzo, como en el monolito.
+///     🎓 En el monolito encolaba el email en el propio proceso; aquí lo publica en
+///     el BUS (RabbitMQ) y <b>email</b> lo consume de la cola. Si el broker no
+///     responde, la creación del producto NO falla: mejor esfuerzo, como en el monolito.
 /// </summary>
 public class ProductoCreadoEmailHandler(
-    IEmailApi emailApi,
+    IPublishEndpoint publishEndpoint,
     IConfiguration configuration)
     : INotificationHandler<ProductoCreadoNotification> {
     /// <summary>
@@ -30,7 +32,7 @@ public class ProductoCreadoEmailHandler(
         string body = EmailTemplates.CreateBase("Nuevo Producto Creado", content);
 
         try {
-            await emailApi.EnqueueAsync(new EmailRequest(
+            await publishEndpoint.Publish(new EnviarEmail(
                 adminEmail,
                 "📧 Nuevo Producto en Tienda DAW",
                 body,
@@ -38,7 +40,7 @@ public class ProductoCreadoEmailHandler(
             Log.Information("📧 [EMAIL] Notificación enviada: Producto creado ID={ProductoId}", producto.Id);
         } catch (Exception ex) {
             // Mejor esfuerzo: email-service no disponible → se registra y sigue.
-            Log.Warning(ex, "email-service no disponible: no se pudo encolar el aviso del producto {ProductoId}",
+            Log.Warning(ex, "el bus no disponible: no se pudo publicar el aviso del producto {ProductoId}",
                 producto.Id);
         }
     }

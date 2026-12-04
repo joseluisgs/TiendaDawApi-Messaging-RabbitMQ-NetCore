@@ -3,6 +3,8 @@ using Serilog;
 using Serilog.Events;
 using Serilog.Extensions.Hosting;
 using Serilog.Sinks.SystemConsole.Themes;
+using BuildingBlocks.Messaging;
+using TiendaApi.Api.Consumers;
 using TiendaApi.Api.Infrastructures;
 
 // 📺 Salida por pantalla igual que el monolito (patrón SerilogConfig): consola
@@ -42,6 +44,10 @@ try {
     // (/internal/emails) consumida por identity, orders y catalog con Refit: el
     // request responde rápido y el BackgroundService mueve la cola con Polly.
     builder.Services.AddEmail(builder.Environment);
+
+    // P2 · El consumidor del bus: recibe EnviarEmail (RabbitMQ) y lo encola en
+    // el Channel que ya consume el EmailBackgroundService (cola SMTP).
+    builder.Services.AddTiendaMessaging(builder.Configuration, x => x.AddConsumer<EnviarEmailConsumer>());
     builder.Services.AddControllers();
 
     WebApplication app = builder.Build();
