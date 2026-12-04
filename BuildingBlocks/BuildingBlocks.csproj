@@ -10,6 +10,9 @@
         <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer"/>
         <!-- resiliencia de las llamadas Refit entre microservicios (Http/RefitResilience). -->
         <PackageReference Include="Polly"/>
+        <!-- mensajería entre servicios: AddTiendaMessaging() + contratos -->
+        <PackageReference Include="MassTransit"/>
+        <PackageReference Include="MassTransit.RabbitMQ"/>
     </ItemGroup>
 
 </Project>

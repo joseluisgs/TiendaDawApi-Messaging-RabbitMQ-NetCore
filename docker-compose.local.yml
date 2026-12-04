@@ -38,6 +38,10 @@ services:
   mongodb:
     image: mongo:7.0
     container_name: tienda-local-mongodb
+    # ReplSet de UN nodo: requisito de las transacciones de MongoDB (outbox
+    # de MassTransit en Orders, P5). Con authorization + replSet, mongod exige
+    # keyFile: se genera (y se deja en chmod 400) en el entrypoint antes de arrancar.
+    entrypoint: ["/bin/bash", "-c", "printf 'TiendaMessagingRs0Keyfile0123456789abcdef' > /tmp/mongo-keyfile && chown mongodb:mongodb /tmp/mongo-keyfile && chmod 400 /tmp/mongo-keyfile && exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all --keyFile /tmp/mongo-keyfile"]
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-admin}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-admin123}
@@ -112,6 +116,42 @@ services:
     networks:
       - tienda-local-network
 
+  # Inicializa el replSet rs0 de MongoDB (idempotente). En desarrollo los servicios
+  # corren en el host: Start-Api.ps1 espera a rs0 antes de arrancarlos.
+  mongo-init:
+    image: mongo:7.0
+    container_name: tienda-local-mongo-init
+    depends_on:
+      mongodb: { condition: service_healthy }
+    restart: "no"
+    entrypoint: >
+      mongosh mongodb:27017 -u "${MONGO_ROOT_USER:-admin}" -p "${MONGO_ROOT_PASSWORD:-admin123}" --authenticationDatabase admin --quiet --eval 'try { rs.status().ok } catch (e) { rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongodb:27017" }] }).ok }'
+    networks:
+      - tienda-local-network
+
+  # Broker de mensajería (fase A). Puertos SOLO en 127.0.0.1; la UI de gestión
+  # (15672) es para clase — usuario admin/admin123 por defecto.
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: tienda-local-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-admin123}
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - tienda-local-network
+
 networks:
   tienda-local-network:
     driver: bridge
@@ -122,4 +162,6 @@ volumes:
   mongodb-data:
     driver: local
   cassandra-data:
+    driver: local
+  rabbitmq-data:
     driver: local
