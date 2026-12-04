@@ -1,0 +1,61 @@
+# .dockerignore · contexto de build de los11 Dockerfiles (raíz del repo)
+# Los Dockerfiles copian rutas CONCRETAS (global.json, props, BuildingBlocks/,
+# Services/<X>/, Gateway/); esto reduce el tamaño del contexto y evita que
+# basura o secretos suban al daemon de Docker.
+
+# Control de versiones / IDE
+.git
+.gitattributes
+.gitignore
+.vs
+.vscode
+.idea
+**/*.user
+
+# Artefactos de compilación
+**/bin
+**/obj
+TestResults
+**/TestResults
+*.trx
+coverage
+**/coverage
+
+# Dependencias de JavaScript (suite E2E)
+**/node_modules
+tests/E2E/**/reports
+
+# SECRETS: nunca dentro de una imagen (el compose los pasa por environment)
+.env
+.env.*
+!.env.example
+!.env.development
+
+# Composes y arranques (el build no los necesita)
+docker-compose*.yml
+Reset-Database.ps1
+*.ps1
+
+# Documentación y docs internos
+doc
+*.md
+banner.png
+.github
+
+# Fuentes que la imagen no necesita
+tests
+Gateway.Tests
+**/*.Tests
+# Subidas de prueba de storage: en producción persiste el volumen tienda-images,
+# no la imagen (en un clone limpio ni siquiera existen).
+Services/Storage/wwwroot/images/uploads
+Services/Storage/wwwroot/wwwroot
+
+# Logs
+*.log
+
+# El propio Dockerfile y esta regla (se envían aparte, no vía contexto)
+Dockerfile
+**/Dockerfile
+.dockerignore
+**/.dockerignore
