@@ -1,3 +1,5 @@
+using MassTransit;
+using MassTransit.EntityFrameworkCoreIntegration;
 using Microsoft.EntityFrameworkCore;
 using TiendaApi.Api.Data.Interceptors;
 using TiendaApi.Api.IdGenerators;
@@ -49,6 +51,9 @@ public class CatalogDbContext : DbContext {
     /// </summary>
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.AddInboxStateEntity();
+        modelBuilder.AddOutboxMessageEntity();
+        modelBuilder.AddOutboxStateEntity();
 
         modelBuilder.Entity<Categoria>(entity => {
             entity.ToTable("categorias");

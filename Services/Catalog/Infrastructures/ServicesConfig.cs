@@ -1,7 +1,10 @@
 using BuildingBlocks.Http;
 using BuildingBlocks.Messaging;
+using MassTransit;
+using MassTransit.EntityFrameworkCoreIntegration;
 using Refit;
 using Serilog;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Services.Historial;
 using TiendaApi.Api.Services.Identity;
 using TiendaApi.Api.Services.Productos;
@@ -32,7 +35,16 @@ public static class ServicesConfig {
         // desarrollo, localhost.
         // P2 · Mensajería: los avisos de email van por el BUS (RabbitMQ +
         // MassTransit) — ya no hay client Refit contra email-service.
-        services.AddTiendaMessaging(configuration);
+        services.AddTiendaMessaging(configuration, x => {
+            // P5 - Outbox EF: los mensajes publicados se guardan en las tablas
+            // outbox del MISMO DbContext y solo salen al broker tras el commit
+            // (el delivery service los reenvia si el broker estaba caido).
+            x.AddEntityFrameworkOutbox<CatalogDbContext>(o => {
+                o.QueryDelay = TimeSpan.FromSeconds(1);
+                o.UsePostgres();
+                o.UseBusOutbox();
+            });
+        });
 
         services.AddRefitClient<IHistorialApi>()
             .ConfigureHttpClient(c => c.BaseAddress =

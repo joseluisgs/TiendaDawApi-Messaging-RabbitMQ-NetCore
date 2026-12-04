@@ -11,8 +11,12 @@ public static class MediatRConfig {
     /// </summary>
     public static IServiceCollection AddMediatRHandlers(this IServiceCollection services) {
         Log.Information("📨 Registrando MediatR — CQRS Handlers y Notification Handlers...");
-        services.AddMediatR(cfg =>
-            cfg.RegisterServicesFromAssemblyContaining<Program>());
+        services.AddMediatR(cfg => {
+            cfg.RegisterServicesFromAssemblyContaining<Program>();
+            // P5 · transacción única para los Commands: negocio + outbox en un
+            // solo commit (todo-o-nada), mismo patrón que Orders.
+            cfg.AddOpenBehavior(typeof(TransactionBehavior<,>));
+        });
         return services;
     }
 }

@@ -29,4 +29,8 @@
         <PackageReference Include="Swashbuckle.AspNetCore"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <PackageReference Include="MassTransit.EntityFrameworkCore"/>
+    </ItemGroup>
+
 </Project>

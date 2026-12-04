@@ -1,3 +1,4 @@
+using MassTransit.MongoDbIntegration;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using TiendaApi.Api.Models;
@@ -9,6 +10,7 @@ namespace TiendaApi.Api.Repositories.Pedidos;
 /// </summary>
 public class PedidosNativeRepository(
     IMongoDatabase database,
+    MongoDbContext dbContext,
     ILogger<PedidosNativeRepository> logger
 ) : IPedidosRepository {
     private readonly IMongoCollection<Pedido> _collection = database.GetCollection<Pedido>("pedidos");
@@ -92,7 +94,15 @@ public class PedidosNativeRepository(
     /// <inheritdoc />
     public async Task<Pedido> SaveAsync(Pedido pedido) {
         logger.LogDebug("Guardando nuevo pedido");
-        await _collection.InsertOneAsync(pedido);
+        // P5: con sesión activa (Command transaccional) la escritura entra en la
+        // MISMA transacción que el outbox; sin sesión (seeder/tests) el overload
+        // normal autocomitea (el driver rechaza session=null).
+        if (dbContext.Session is { } session) {
+            await _collection.InsertOneAsync(session, pedido);
+        } else {
+            await _collection.InsertOneAsync(pedido);
+        }
+
         logger.LogInformation("Pedido guardado: {Id}", pedido.Id);
         return pedido;
     }
@@ -100,7 +110,12 @@ public class PedidosNativeRepository(
     /// <inheritdoc />
     public async Task<Pedido> UpdateAsync(Pedido pedido) {
         logger.LogDebug("Actualizando pedido: {Id}", pedido.Id);
-        await _collection.ReplaceOneAsync(p => p.Id == pedido.Id, pedido);
+        if (dbContext.Session is { } session) {
+            await _collection.ReplaceOneAsync(session, p => p.Id == pedido.Id, pedido);
+        } else {
+            await _collection.ReplaceOneAsync(p => p.Id == pedido.Id, pedido);
+        }
+
         logger.LogInformation("Pedido actualizado: {Id}", pedido.Id);
         return pedido;
     }
