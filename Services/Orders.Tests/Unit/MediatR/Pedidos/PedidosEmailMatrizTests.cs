@@ -1,3 +1,5 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using Microsoft.Extensions.Configuration;
 using Moq;
 using TiendaApi.Api.Dtos.Pedidos;
@@ -35,13 +37,13 @@ public class PedidosEmailMatrizTests {
 
     [Test]
     public async Task CancelacionPorUsuario_AvisoAlCliente() {
-        var emailService = new Mock<IEmailApi>();
-        var handler = new PedidoCanceladoClienteEmailHandler(emailService.Object);
+        var publishEndpoint = new Mock<IPublishEndpoint>();
+        var handler = new PedidoCanceladoClienteEmailHandler(publishEndpoint.Object);
 
         await handler.Handle(new PedidoCanceladoNotification("PED-2024-0001", 1, 10m, UnDestinatario()),
             CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.Is<EmailRequest>(m =>
+        publishEndpoint.Verify(e => e.Publish(It.Is<EnviarEmail>(m =>
             m.To == "cliente@test.com" &&
             m.Subject.Contains("PED-2024-0001") &&
             m.Subject.Contains("cancelado"))), Times.Once);
@@ -49,15 +51,15 @@ public class PedidosEmailMatrizTests {
 
     [Test]
     public async Task CancelacionPorUsuario_AvisoDeGestionAlAdmin() {
-        var emailService = new Mock<IEmailApi>();
+        var publishEndpoint = new Mock<IPublishEndpoint>();
         var configuration = new Mock<IConfiguration>();
         configuration.Setup(c => c["Smtp:AdminEmail"]).Returns("admin@tienda.com");
-        var handler = new PedidoCanceladoEmailHandler(emailService.Object, configuration.Object);
+        var handler = new PedidoCanceladoEmailHandler(publishEndpoint.Object, configuration.Object);
 
         await handler.Handle(new PedidoCanceladoNotification("PED-2024-0001", 1, 10m, UnDestinatario()),
             CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.Is<EmailRequest>(m =>
+        publishEndpoint.Verify(e => e.Publish(It.Is<EnviarEmail>(m =>
             m.To == "admin@tienda.com" &&
             m.Subject.Contains("Cancelado por Usuario"))), Times.Once);
     }
@@ -65,38 +67,38 @@ public class PedidosEmailMatrizTests {
     [Test]
     public async Task EliminacionPorAdmin_AvisoAlCliente() {
         // El admin no se notifica su propia acción: solo recibe el cliente.
-        var emailService = new Mock<IEmailApi>();
-        var handler = new PedidoEliminadoClienteEmailHandler(emailService.Object);
+        var publishEndpoint = new Mock<IPublishEndpoint>();
+        var handler = new PedidoEliminadoClienteEmailHandler(publishEndpoint.Object);
 
         await handler.Handle(
             new PedidoEliminadoNotification("PED-2024-0001", 1, "Pendiente", 10m, UnDestinatario()),
             CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.Is<EmailRequest>(m =>
+        publishEndpoint.Verify(e => e.Publish(It.Is<EnviarEmail>(m =>
             m.To == "cliente@test.com" &&
             m.Subject.Contains("PED-2024-0001"))), Times.Once);
     }
 
     [Test]
     public async Task ModificacionPorAdmin_AvisoAlCliente() {
-        var emailService = new Mock<IEmailApi>();
-        var handler = new PedidoModificadoPorAdminEmailHandler(emailService.Object);
+        var publishEndpoint = new Mock<IPublishEndpoint>();
+        var handler = new PedidoModificadoPorAdminEmailHandler(publishEndpoint.Object);
 
         await handler.Handle(new PedidoModificadoPorAdminNotification(UnPedido()), CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.Is<EmailRequest>(m =>
+        publishEndpoint.Verify(e => e.Publish(It.Is<EnviarEmail>(m =>
             m.To == "cliente@test.com" &&
             m.Subject.Contains("modificado"))), Times.Once);
     }
 
     [Test]
     public async Task ModificacionPorAdmin_SinEmailDeDestinatario_NoEnvia() {
-        var emailService = new Mock<IEmailApi>();
-        var handler = new PedidoModificadoPorAdminEmailHandler(emailService.Object);
+        var publishEndpoint = new Mock<IPublishEndpoint>();
+        var handler = new PedidoModificadoPorAdminEmailHandler(publishEndpoint.Object);
 
         await handler.Handle(new PedidoModificadoPorAdminNotification(UnPedido(UnDestinatario(""))),
             CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.IsAny<EmailRequest>()), Times.Never);
+        publishEndpoint.Verify(e => e.Publish(It.IsAny<EnviarEmail>()), Times.Never);
     }
 }

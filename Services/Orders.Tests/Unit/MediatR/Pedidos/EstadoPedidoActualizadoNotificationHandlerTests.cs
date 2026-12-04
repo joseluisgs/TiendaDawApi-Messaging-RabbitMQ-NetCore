@@ -1,4 +1,6 @@
+using BuildingBlocks.Messaging.Contracts;
 using FluentAssertions;
+using MassTransit;
 using Moq;
 using TiendaApi.Api.Dtos.Pedidos;
 using TiendaApi.Api.MediatR.Pedidos.Notifications;
@@ -11,7 +13,7 @@ public class EstadoPedidoActualizadoNotificationHandlerTests {
     public async Task EstadoPedidoActualizadoEmailHandler_EnviaEmailAlCliente() {
         // 📧 Matriz de emails: el cambio de estado lo provoca el admin desde
         // el panel; quien debe enterarse es el USUARIO dueño del pedido.
-        var emailService = new Mock<IEmailApi>();
+        var publishEndpoint = new Mock<IPublishEndpoint>();
 
         var direccion = new DireccionDto { Calle = "Calle 1", Ciudad = "Madrid", Pais = "España" };
         var destinatario = new DestinatarioDto
@@ -20,29 +22,29 @@ public class EstadoPedidoActualizadoNotificationHandlerTests {
         var pedido = new PedidoDto("PED-2024-0001", 1, destinatario, items, 100m, "Pendiente", null, DateTime.UtcNow);
 
         var notification = new EstadoPedidoActualizadoNotification(pedido, "Enviado");
-        var handler = new EstadoPedidoActualizadoEmailHandler(emailService.Object);
+        var handler = new EstadoPedidoActualizadoEmailHandler(publishEndpoint.Object);
 
         await handler.Handle(notification, CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.Is<EmailRequest>(m =>
+        publishEndpoint.Verify(e => e.Publish(It.Is<EnviarEmail>(m =>
             m.To == "juan@test.com" &&
             m.Subject.Contains("Enviado"))), Times.Once);
     }
 
     [Test]
     public async Task EstadoPedidoActualizadoEmailHandler_NoEnviaSiElDestinatarioNoTieneEmail() {
-        var emailService = new Mock<IEmailApi>();
+        var publishEndpoint = new Mock<IPublishEndpoint>();
 
         var direccion = new DireccionDto { Calle = "Calle 1", Ciudad = "Madrid", Pais = "España" };
         var destinatario = new DestinatarioDto { NombreCompleto = "Juan", Email = "", Direccion = direccion };
         var items = new List<PedidoItemDto> { new(1, "Producto", 1, 100m, 100m) };
         var pedido = new PedidoDto("PED-2024-0001", 1, destinatario, items, 100m, "Pendiente", null, DateTime.UtcNow);
 
-        var handler = new EstadoPedidoActualizadoEmailHandler(emailService.Object);
+        var handler = new EstadoPedidoActualizadoEmailHandler(publishEndpoint.Object);
 
         await handler.Handle(new EstadoPedidoActualizadoNotification(pedido, "Enviado"), CancellationToken.None);
 
-        emailService.Verify(e => e.EnqueueAsync(It.IsAny<EmailRequest>()), Times.Never);
+        publishEndpoint.Verify(e => e.Publish(It.IsAny<EnviarEmail>()), Times.Never);
     }
 
     [Test]

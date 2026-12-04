@@ -1,3 +1,5 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using MediatR;
 using Serilog;
 using TiendaApi.Api.Dtos.Pedidos;
@@ -13,7 +15,7 @@ namespace TiendaApi.Api.MediatR.Pedidos.Notifications;
 ///     <c>Smtp:AdminEmail</c>, y el cliente no recibía nada. Ahora salen los dos
 ///     emails. OPEN/CLOSED: el comando no cambia, se añade un handler.
 /// </summary>
-public class PedidoCreadoClienteEmailHandler(IEmailApi emailService)
+public class PedidoCreadoClienteEmailHandler(IPublishEndpoint publishEndpoint)
     : INotificationHandler<PedidoCreadoNotification> {
     /// <inheritdoc />
     public async Task Handle(PedidoCreadoNotification notification, CancellationToken cancellationToken) {
@@ -29,14 +31,14 @@ public class PedidoCreadoClienteEmailHandler(IEmailApi emailService)
             destinatario.NombreCompleto);
 
         try {
-            await emailService.EnqueueAsync(new EmailRequest(destinatario.Email,
+            await publishEndpoint.Publish(new EnviarEmail(destinatario.Email,
                 $"✅ Pedido #{notification.Pedido.Id} confirmado",
                 EmailTemplates.CreateBase($"Pedido #{notification.Pedido.Id} confirmado", content), true));
             Log.Information("📧 [EMAIL] Confirmación de pedido encolada para el cliente: {PedidoId} -> {Email}",
                 notification.Pedido.Id, destinatario.Email);
         } catch (Exception ex) {
             // 📧 Mejor esfuerzo: email caído NO rompe la operación del pedido.
-            Log.Warning(ex, "PedidoCreadoClienteEmailHandler: email-service no disponible, no se encoló el aviso");
+            Log.Warning(ex, "PedidoCreadoClienteEmailHandler: el bus no disponible, no se encoló el aviso");
         }
     }
 }

@@ -1,8 +1,8 @@
 using BuildingBlocks.Http;
+using BuildingBlocks.Messaging;
 using Refit;
 using Serilog;
 using TiendaApi.Api.Services.Catalog;
-using TiendaApi.Api.Services.Email;
 using TiendaApi.Api.Services.Identity;
 
 namespace TiendaApi.Api.Infrastructures;
@@ -33,10 +33,9 @@ public static class ServicesConfig {
                 new Uri(configuration["Services:Identity"] ?? "http://localhost:5101"))
             .AddTiendaResilience();
 
-        services.AddRefitClient<IEmailApi>()
-            .ConfigureHttpClient(c => c.BaseAddress =
-                new Uri(configuration["Services:Email"] ?? "http://localhost:5104"))
-            .AddTiendaResilience();
+        // P2 · Mensajería: los avisos de email van por el BUS (RabbitMQ +
+        // MassTransit) — ya no hay client Refit contra email-service.
+        services.AddTiendaMessaging(configuration);
 
         return services;
     }
