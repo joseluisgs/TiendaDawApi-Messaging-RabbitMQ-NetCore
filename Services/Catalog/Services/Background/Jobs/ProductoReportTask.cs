@@ -1,4 +1,6 @@
+using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
+using MassTransit;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Models.Read;
 using TiendaApi.Api.Services.Email;
@@ -15,13 +17,13 @@ namespace TiendaApi.Api.Services.Background.Jobs;
 ///     🎓 Reparto en microservicios (mismo flujo que el monolito):
 ///     - usuarios activos → <b>identity</b> por Refit (<c>GET /internal/users/activos</c>,
 ///     endpoint interno de identity),
-///     - envío → <b>email</b> por Refit (<c>POST /internal/emails</c>).
+///     - envío → <b>email</b> por el BUS (RabbitMQ + MassTransit).
 ///     Si alguno no responde, el reporte no lanza: se registra y se reintenta.
 /// </summary>
 public class ProductoReportTask(
     IProductoService productoService,
     IUsersApi usersApi,
-    IEmailApi emailApi,
+    IPublishEndpoint publishEndpoint,
     ILogger<ProductoReportTask> logger,
     IConfiguration configuration
 ) : IProductoReportTask {
@@ -84,18 +86,18 @@ public class ProductoReportTask(
         }
 
         foreach (UsuarioActivoDto user in usuarios) {
-            var email = new EmailRequest(
+            var email = new EnviarEmail(
                 user.Email ?? string.Empty,
                 $"Novedades en Tienda: {productos.Count()} productos nuevos",
                 GenerateHtmlEmail(productos, user.Username ?? string.Empty),
                 true);
 
             try {
-                await emailApi.EnqueueAsync(email);
+                await publishEndpoint.Publish(email);
                 logger.LogInformation("Email encolado para {Email}", user.Email);
             } catch (Exception ex) {
                 // email no disponible: se registra y se sigue con el resto.
-                logger.LogWarning(ex, "email-service no disponible: no se encoló el reporte a {Email}", user.Email);
+                logger.LogWarning(ex, "el bus no disponible: no se publicó el reporte a {Email}", user.Email);
             }
         }
 

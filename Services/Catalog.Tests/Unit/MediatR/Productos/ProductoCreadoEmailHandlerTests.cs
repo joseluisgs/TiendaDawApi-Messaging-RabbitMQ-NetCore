@@ -1,4 +1,6 @@
+using BuildingBlocks.Messaging.Contracts;
 using FluentAssertions;
+using MassTransit;
 using Microsoft.Extensions.Configuration;
 using Moq;
 using TiendaApi.Api.Dtos.Productos;
@@ -9,20 +11,20 @@ namespace TiendaApi.Tests.Unit.MediatR.Productos;
 
 /// <summary>
 ///     Tests del handler que avisa al admin de un producto nuevo.
-///     🎓 En el monolito encolaba el email en el mismo proceso; aquí lo manda a
-///     <b>email</b> por Refit y es <b>mejor esfuerzo</b>: si el servicio no está,
+///     🎓 En el monolito encolaba el email en el mismo proceso; aquí lo publica en
+///     el BUS (RabbitMQ) y es <b>mejor esfuerzo</b>: si el broker no está,
 ///     la creación del producto no puede fallar.
 /// </summary>
 public class ProductoCreadoEmailHandlerTests {
     // Se recrean en [SetUp]: cada test parte de mocks limpios, sin arrastrar
     // invocaciones de los tests anteriores (NUnit reutiliza la instancia).
-    private Mock<IEmailApi> _email = null!;
+    private Mock<IPublishEndpoint> _publish = null!;
     private ProductoCreadoEmailHandler _handler = null!;
 
     [SetUp]
     public void SetUp() {
-        _email = new Mock<IEmailApi>();
-        _handler = new ProductoCreadoEmailHandler(_email.Object, Configuracion("admin@tienda.com"));
+        _publish = new Mock<IPublishEndpoint>();
+        _handler = new ProductoCreadoEmailHandler(_publish.Object, Configuracion("admin@tienda.com"));
     }
 
     private static IConfiguration Configuracion(string? admin) {
@@ -42,7 +44,7 @@ public class ProductoCreadoEmailHandlerTests {
     public async Task Handle_ConAdminConfigurado_EncolaElAviso() {
         await _handler.Handle(Notificacion(), CancellationToken.None);
 
-        _email.Verify(e => e.EnqueueAsync(It.Is<EmailRequest>(m =>
+        _publish.Verify(e => e.Publish(It.Is<EnviarEmail>(m =>
             m.To == "admin@tienda.com" &&
             m.IsHtml &&
             m.Body.Contains("Laptop"))), Times.Once);
@@ -50,17 +52,17 @@ public class ProductoCreadoEmailHandlerTests {
 
     [Test]
     public async Task Handle_SinAdminConfigurado_NoEnviaNada() {
-        var sinAdmin = new ProductoCreadoEmailHandler(_email.Object, Configuracion(null));
+        var sinAdmin = new ProductoCreadoEmailHandler(_publish.Object, Configuracion(null));
 
         await sinAdmin.Handle(Notificacion(), CancellationToken.None);
 
-        _email.Verify(e => e.EnqueueAsync(It.IsAny<EmailRequest>()), Times.Never);
+        _publish.Verify(e => e.Publish(It.IsAny<EnviarEmail>()), Times.Never);
     }
 
     [Test]
     public async Task Handle_ServicioEmailCaido_NoPropagaLaExcepcion() {
-        _email.Setup(e => e.EnqueueAsync(It.IsAny<EmailRequest>()))
-            .ThrowsAsync(new InvalidOperationException("email-service caído"));
+        _publish.Setup(e => e.Publish(It.IsAny<EnviarEmail>()))
+            .ThrowsAsync(new InvalidOperationException("broker caído"));
 
         Func<Task> act = async () => await _handler.Handle(Notificacion(), CancellationToken.None);
 

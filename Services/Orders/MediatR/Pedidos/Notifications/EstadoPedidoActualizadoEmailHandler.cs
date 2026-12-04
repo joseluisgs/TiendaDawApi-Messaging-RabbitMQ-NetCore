@@ -1,3 +1,5 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using MediatR;
 using Serilog;
 using TiendaApi.Api.Dtos.Pedidos;
@@ -11,7 +13,7 @@ namespace TiendaApi.Api.MediatR.Pedidos.Notifications;
 ///     de los cambios de estado de SU pedido. El admin no recibe este email
 ///     porque los cambios de estado los provoca él desde el panel.
 /// </summary>
-public class EstadoPedidoActualizadoEmailHandler(IEmailApi emailService)
+public class EstadoPedidoActualizadoEmailHandler(IPublishEndpoint publishEndpoint)
     : INotificationHandler<EstadoPedidoActualizadoNotification> {
     /// <inheritdoc />
     public async Task Handle(EstadoPedidoActualizadoNotification notification, CancellationToken cancellationToken) {
@@ -27,14 +29,14 @@ public class EstadoPedidoActualizadoEmailHandler(IEmailApi emailService)
             notification.Pedido.Total);
 
         try {
-            await emailService.EnqueueAsync(new EmailRequest(destinatario.Email,
+            await publishEndpoint.Publish(new EnviarEmail(destinatario.Email,
                 $"📦 Pedido #{notification.Pedido.Id} - {notification.NuevoEstado}",
                 EmailTemplates.CreateBase("Cambio de Estado de Pedido", content), true));
             Log.Information("📧 [EMAIL] Cambio de estado encolado para el cliente: {PedidoId} -> {Email} ({Estado})",
                 notification.Pedido.Id, destinatario.Email, notification.NuevoEstado);
         } catch (Exception ex) {
             // 📧 Mejor esfuerzo: email caído NO rompe la operación del pedido.
-            Log.Warning(ex, "EstadoPedidoActualizadoEmailHandler: email-service no disponible, no se encoló el aviso");
+            Log.Warning(ex, "EstadoPedidoActualizadoEmailHandler: el bus no disponible, no se encoló el aviso");
         }
     }
 }

@@ -1,3 +1,5 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using MediatR;
 using TiendaApi.Api.Services.Email;
 
@@ -6,11 +8,11 @@ namespace TiendaApi.Api.MediatR.Users.Notifications;
 /// <summary>
 ///     Handler que envía el email de bienvenida cuando se publica UsuarioRegistradoNotification.
 ///     🎓 OPEN/CLOSED: el comando de registro no conoce el email. El envío real lo
-///     hace el microservicio <c>email</c> (cola + SMTP + Polly) vía Refit: aquí solo
-///     se compone el mensaje y se pide el envío; si email-service no responde, el
-///     registro no falla (mejor esfuerzo, como el monolito con SMTP caído).
+///     hace el microservicio <c>email</c> (cola + SMTP + Polly) vía el BUS
+///     (RabbitMQ): aquí solo se compone el mensaje y se publica; si el broker no
+///     responde, el registro no falla (mejor esfuerzo, como el monolito con SMTP caído).
 /// </summary>
-public class UsuarioRegistradoBienvenidaEmailHandler(IEmailApi email)
+public class UsuarioRegistradoBienvenidaEmailHandler(IPublishEndpoint publishEndpoint)
     : INotificationHandler<UsuarioRegistradoNotification> {
     /// <inheritdoc />
     public async Task Handle(UsuarioRegistradoNotification notification, CancellationToken cancellationToken) {
@@ -19,7 +21,7 @@ public class UsuarioRegistradoBienvenidaEmailHandler(IEmailApi email)
         string body = EmailTemplates.CreateBase("Bienvenido a Tienda DAW", content);
 
         try {
-            await email.EnqueueAsync(new EmailRequest(
+            await publishEndpoint.Publish(new EnviarEmail(
                 notification.Usuario.Email,
                 "¡ Bienvenido a Tienda DAW",
                 body,

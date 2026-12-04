@@ -1,5 +1,6 @@
 using CSharpFunctionalExtensions;
 using FluentAssertions;
+using MassTransit;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -73,7 +74,7 @@ public class UserHandlerIntegrationTests {
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddMediatRHandlers();
         services.AddScoped<ICacheService, MemoryCacheService>();
-        services.AddSingleton(new Mock<IEmailApi>().Object);
+        services.AddSingleton(new Mock<IPublishEndpoint>().Object);
 
         _provider = services.BuildServiceProvider();
 

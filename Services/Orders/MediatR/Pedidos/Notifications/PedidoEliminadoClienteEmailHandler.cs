@@ -1,3 +1,5 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using MediatR;
 using Serilog;
 using TiendaApi.Api.Dtos.Pedidos;
@@ -11,7 +13,7 @@ namespace TiendaApi.Api.MediatR.Pedidos.Notifications;
 ///     📧 Matriz de emails: el usuario recibe todo lo que pasa a su pedido; el
 ///     admin no se notifica su propia acción (lo ve en el panel y en tiempo real).
 /// </summary>
-public class PedidoEliminadoClienteEmailHandler(IEmailApi emailService)
+public class PedidoEliminadoClienteEmailHandler(IPublishEndpoint publishEndpoint)
     : INotificationHandler<PedidoEliminadoNotification> {
     /// <inheritdoc />
     public async Task Handle(PedidoEliminadoNotification notification, CancellationToken cancellationToken) {
@@ -26,14 +28,14 @@ public class PedidoEliminadoClienteEmailHandler(IEmailApi emailService)
             destinatario.NombreCompleto);
 
         try {
-            await emailService.EnqueueAsync(new EmailRequest(destinatario.Email,
+            await publishEndpoint.Publish(new EnviarEmail(destinatario.Email,
                 $"🚫 Tu pedido #{notification.PedidoId} ha sido cancelado",
                 EmailTemplates.CreateBase($"Pedido #{notification.PedidoId} cancelado", content), true));
             Log.Information("📧 [EMAIL] Aviso de eliminación encolado para el cliente: {PedidoId} -> {Email}",
                 notification.PedidoId, destinatario.Email);
         } catch (Exception ex) {
             // 📧 Mejor esfuerzo: email caído NO rompe la operación del pedido.
-            Log.Warning(ex, "PedidoEliminadoClienteEmailHandler: email-service no disponible, no se encoló el aviso");
+            Log.Warning(ex, "PedidoEliminadoClienteEmailHandler: el bus no disponible, no se encoló el aviso");
         }
     }
 }

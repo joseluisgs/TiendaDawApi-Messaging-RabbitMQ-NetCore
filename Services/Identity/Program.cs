@@ -1,6 +1,7 @@
 using System.Text;
 using BuildingBlocks.Http;
 using BuildingBlocks.Jwt;
+using BuildingBlocks.Messaging;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Refit;
@@ -14,7 +15,6 @@ using TiendaApi.Api.Infrastructures;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Usuarios;
 using TiendaApi.Api.Services.Auth;
-using TiendaApi.Api.Services.Email;
 using TiendaApi.Api.Services.Historial;
 
 // 📺 Salida por pantalla igual que el monolito (patrón SerilogConfig): consola
@@ -86,13 +86,11 @@ try {
     builder.Services.AddScoped<IJwtTokenExtractor, JwtTokenExtractor>();
     builder.Services.AddScoped<IUserRepository, UserRepository>();
 
-    // 🎓 Conexiones con otros servicios (REST con Refit): direcciones por
-    // configuración (Services:Email / Services:Historical) — en Docker, el
-    // nombre del contenedor; en desarrollo, localhost.
-    builder.Services.AddRefitClient<IEmailApi>()
-        .ConfigureHttpClient(c => c.BaseAddress =
-            new Uri(builder.Configuration["Services:Email"] ?? "http://localhost:5104"))
-        .AddTiendaResilience();
+    // 🎓 Conexiones con otros servicios: el email de bienvenida sale por el BUS
+    // (P2 · RabbitMQ + MassTransit); Historical sigue por REST con Refit
+    // (direcciones Services:* — en Docker, el nombre del contenedor; en
+    // desarrollo, localhost).
+    builder.Services.AddTiendaMessaging(builder.Configuration);
     builder.Services.AddRefitClient<IHistorialApi>()
         .ConfigureHttpClient(c => c.BaseAddress =
             new Uri(builder.Configuration["Services:Historical"] ?? "http://localhost:5103"))
