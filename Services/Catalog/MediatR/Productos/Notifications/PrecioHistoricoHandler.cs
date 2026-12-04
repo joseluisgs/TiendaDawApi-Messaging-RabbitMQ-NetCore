@@ -1,6 +1,7 @@
+using BuildingBlocks.Messaging.Contracts;
+using MassTransit;
 using MediatR;
 using Serilog;
-using TiendaApi.Api.Services.Historial;
 
 namespace TiendaApi.Api.MediatR.Productos.Notifications;
 
@@ -14,13 +15,14 @@ namespace TiendaApi.Api.MediatR.Productos.Notifications;
 ///     (compara con PrecioAnterior): el historial registra cambios, no
 ///     eventos de edición - un update de solo stock o de imagen no genera
 ///     punto, y el informe Q-C solo cuenta cambios reales.
-///     ✅ Se AWAIT la escritura (no fire-and-forget: quien acaba de hacer el PATCH
-///     puede leer el punto recién escrito, y el E2E no depende de carreras).
+///     ✅ Se AWAIT la publicación en el BUS: el consumidor de historical escribe
+///     el punto en milisegundos (el E2E lo lee con su delay de 250ms, de sobra).
 ///     🎓 En el monolito esto hablaba directo con Cassandra (<c>IHistorialRepository</c>);
-///     aquí la fachada <c>IHistorialService</c> se lo pide por Refit al microservicio
-///     <b>historical</b> (dueño de las series), con la MISMA semántica degradada.
+///     aquí se PUBLICA <c>RegistrarPrecioHistorico</c> en RabbitMQ y el consumidor
+///     de <b>historical</b> (dueño de las series) lo escribe, con la MISMA
+///     semántica degradada: si el broker cae, nada se rompe.
 /// </summary>
-public class PrecioHistoricoHandler(IHistorialService historialService)
+public class PrecioHistoricoHandler(IPublishEndpoint publishEndpoint)
     : INotificationHandler<ProductoCreadoNotification>
         , INotificationHandler<ProductoActualizadoNotification> {
     /// <summary>
@@ -31,25 +33,25 @@ public class PrecioHistoricoHandler(IHistorialService historialService)
             return; // no es un cambio de precio: nada que registrar
         }
 
-        await RegistrarPrecioAsync(notification.Producto.Id, (double)notification.Producto.Precio);
+        await PublicarPrecioAsync(notification.Producto.Id, notification.Producto.Precio);
     }
 
     /// <summary>
     ///     Registra el precio de nacimiento del producto en las tablas de serie.
     /// </summary>
     public async Task Handle(ProductoCreadoNotification notification, CancellationToken cancellationToken) {
-        await RegistrarPrecioAsync(notification.Producto.Id, (double)notification.Producto.Precio);
+        await PublicarPrecioAsync(notification.Producto.Id, notification.Producto.Precio);
     }
 
     /// <summary>
     ///     Escritura compartida por ambos eventos: crea el punto de precio en las
     ///     dos tablas de serie (Q-A histórico + Q-C informe del día).
     /// </summary>
-    private async Task RegistrarPrecioAsync(long productoId, double precio) {
+    private async Task PublicarPrecioAsync(long productoId, decimal precio) {
         try {
-            await historialService.RegistrarPrecioAsync(productoId, precio);
+            await publishEndpoint.Publish(new RegistrarPrecioHistorico(productoId, precio));
         } catch (Exception ex) {
-            Log.Warning(ex, "historical: no se pudo registrar el precio del producto {ProductoId} (modo degradado)",
+            Log.Warning(ex, "el bus no disponible: no se publicó el precio del producto {ProductoId} (modo degradado)",
                 productoId);
         }
     }
