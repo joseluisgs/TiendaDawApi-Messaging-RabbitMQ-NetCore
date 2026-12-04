@@ -4,6 +4,7 @@ using MassTransit;
 using MediatR;
 using Microsoft.AspNetCore.OutputCaching;
 using Serilog;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Errors.Productos;
 using TiendaApi.Api.MediatR.Productos.Notifications;
@@ -26,6 +27,7 @@ public record DeleteProductoCommand(long Id)
 public class DeleteProductoCommandHandler(
     IProductoRepository repository,
     IPublishEndpoint publishEndpoint,
+    CatalogDbContext dbContext,
     IMediator mediator,
     ICacheService cacheService,
     IOutputCacheStore outputCacheStore)
@@ -47,6 +49,8 @@ public class DeleteProductoCommandHandler(
             // lo borra aunque catalog falle después (el borrado es idempotente).
             try {
                 await publishEndpoint.Publish(new BorrarArchivo(producto.Imagen));
+                // P5: persiste la fila del outbox (el delivery service la enviara al broker).
+                await dbContext.SaveChangesAsync();
             } catch (Exception ex) {
                 Log.Warning(ex, "el bus no disponible: no se publicó el borrado de la imagen {Imagen} del producto {Id}",
                     producto.Imagen, request.Id);

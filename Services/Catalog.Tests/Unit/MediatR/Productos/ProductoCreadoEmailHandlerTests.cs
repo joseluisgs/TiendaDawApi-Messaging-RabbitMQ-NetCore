@@ -3,6 +3,8 @@ using FluentAssertions;
 using MassTransit;
 using Microsoft.Extensions.Configuration;
 using Moq;
+using Microsoft.EntityFrameworkCore;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Productos;
 using TiendaApi.Api.MediatR.Productos.Notifications;
 using TiendaApi.Api.Services.Email;
@@ -24,7 +26,16 @@ public class ProductoCreadoEmailHandlerTests {
     [SetUp]
     public void SetUp() {
         _publish = new Mock<IPublishEndpoint>();
-        _handler = new ProductoCreadoEmailHandler(_publish.Object, Configuracion("admin@tienda.com"));
+        _handler = new ProductoCreadoEmailHandler(_publish.Object, ContextoOutbox(), Configuracion("admin@tienda.com"));
+    }
+
+    // El handler persiste la fila del outbox tras publicar (P5): en unit test
+    // basta con un SaveChanges mockeado, sin proveedor de BD real.
+    private static CatalogDbContext ContextoOutbox() {
+        var opciones = new DbContextOptionsBuilder<CatalogDbContext>().Options;
+        var contexto = new Mock<CatalogDbContext>(opciones);
+        contexto.Setup(c => c.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
+        return contexto.Object;
     }
 
     private static IConfiguration Configuracion(string? admin) {
@@ -52,7 +63,7 @@ public class ProductoCreadoEmailHandlerTests {
 
     [Test]
     public async Task Handle_SinAdminConfigurado_NoEnviaNada() {
-        var sinAdmin = new ProductoCreadoEmailHandler(_publish.Object, Configuracion(null));
+        var sinAdmin = new ProductoCreadoEmailHandler(_publish.Object, ContextoOutbox(), Configuracion(null));
 
         await sinAdmin.Handle(Notificacion(), CancellationToken.None);
 

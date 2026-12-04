@@ -1,6 +1,7 @@
 using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
 using MassTransit;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Models.Read;
 using TiendaApi.Api.Services.Email;
@@ -24,6 +25,7 @@ public class ProductoReportTask(
     IProductoService productoService,
     IUsersApi usersApi,
     IPublishEndpoint publishEndpoint,
+    CatalogDbContext dbContext,
     ILogger<ProductoReportTask> logger,
     IConfiguration configuration
 ) : IProductoReportTask {
@@ -94,6 +96,8 @@ public class ProductoReportTask(
 
             try {
                 await publishEndpoint.Publish(email);
+                // P5: persiste la fila del outbox (el delivery service la enviara al broker).
+                await dbContext.SaveChangesAsync();
                 logger.LogInformation("Email encolado para {Email}", user.Email);
             } catch (Exception ex) {
                 // email no disponible: se registra y se sigue con el resto.

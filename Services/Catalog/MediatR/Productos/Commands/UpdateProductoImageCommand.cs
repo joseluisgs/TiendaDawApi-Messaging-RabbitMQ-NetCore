@@ -7,6 +7,7 @@ using MediatR;
 using Microsoft.AspNetCore.OutputCaching;
 using Refit;
 using Serilog;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Productos;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Errors.Productos;
@@ -37,6 +38,7 @@ public class UpdateProductoImageCommandHandler(
     IProductoRepository repository,
     IStorageApi storageApi,
     IPublishEndpoint publishEndpoint,
+    CatalogDbContext dbContext,
     IMediator mediator,
     ICacheService cacheService,
     IOutputCacheStore outputCacheStore)
@@ -71,6 +73,8 @@ public class UpdateProductoImageCommandHandler(
             // consumidor de storage (idempotente); el upload sigue por Refit.
             try {
                 await publishEndpoint.Publish(new BorrarArchivo(producto.Imagen));
+                // P5: persiste la fila del outbox (el delivery service la enviara al broker).
+                await dbContext.SaveChangesAsync();
             } catch (Exception ex) {
                 Log.Warning(ex, "el bus no disponible: no se publicó el borrado de la imagen anterior {Imagen}", producto.Imagen);
             }

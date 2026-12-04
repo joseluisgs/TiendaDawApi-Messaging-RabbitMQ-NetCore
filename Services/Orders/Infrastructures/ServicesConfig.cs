@@ -1,5 +1,8 @@
 using BuildingBlocks.Http;
 using BuildingBlocks.Messaging;
+using MassTransit;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Driver;
 using Refit;
 using Serilog;
 using TiendaApi.Api.Services.Catalog;
@@ -35,7 +38,16 @@ public static class ServicesConfig {
 
         // P2 · Mensajería: los avisos de email van por el BUS (RabbitMQ +
         // MassTransit) — ya no hay client Refit contra email-service.
-        services.AddTiendaMessaging(configuration);
+        services.AddTiendaMessaging(configuration, x => {
+            // P5 - Outbox MongoDB: la fila del outbox se escribe junto al negocio
+            // (replSet de P1) y el delivery service la envia al broker despues.
+            x.AddMongoDbOutbox(o => {
+                o.QueryDelay = TimeSpan.FromSeconds(1);
+                o.ClientFactory(p => p.GetRequiredService<IMongoClient>());
+                o.DatabaseFactory(p => p.GetRequiredService<IMongoDatabase>());
+                o.UseBusOutbox();
+            });
+        });
 
         return services;
     }

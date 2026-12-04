@@ -2,6 +2,7 @@ using BuildingBlocks.Messaging.Contracts;
 using MassTransit;
 using MediatR;
 using Serilog;
+using TiendaApi.Api.Data;
 
 namespace TiendaApi.Api.MediatR.Productos.Notifications;
 
@@ -22,7 +23,7 @@ namespace TiendaApi.Api.MediatR.Productos.Notifications;
 ///     de <b>historical</b> (dueño de las series) lo escribe, con la MISMA
 ///     semántica degradada: si el broker cae, nada se rompe.
 /// </summary>
-public class PrecioHistoricoHandler(IPublishEndpoint publishEndpoint)
+public class PrecioHistoricoHandler(IPublishEndpoint publishEndpoint, CatalogDbContext dbContext)
     : INotificationHandler<ProductoCreadoNotification>
         , INotificationHandler<ProductoActualizadoNotification> {
     /// <summary>
@@ -50,6 +51,8 @@ public class PrecioHistoricoHandler(IPublishEndpoint publishEndpoint)
     private async Task PublicarPrecioAsync(long productoId, decimal precio) {
         try {
             await publishEndpoint.Publish(new RegistrarPrecioHistorico(productoId, precio));
+            // P5: persiste la fila del outbox (el delivery service la enviara al broker).
+            await dbContext.SaveChangesAsync();
         } catch (Exception ex) {
             Log.Warning(ex, "el bus no disponible: no se publicó el precio del producto {ProductoId} (modo degradado)",
                 productoId);

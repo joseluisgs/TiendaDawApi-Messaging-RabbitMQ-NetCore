@@ -2,6 +2,7 @@ using BuildingBlocks.Messaging.Contracts;
 using MassTransit;
 using MediatR;
 using Serilog;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Productos;
 using TiendaApi.Api.Services.Email;
 
@@ -15,6 +16,7 @@ namespace TiendaApi.Api.MediatR.Productos.Notifications;
 /// </summary>
 public class ProductoCreadoEmailHandler(
     IPublishEndpoint publishEndpoint,
+    CatalogDbContext dbContext,
     IConfiguration configuration)
     : INotificationHandler<ProductoCreadoNotification> {
     /// <summary>
@@ -37,6 +39,8 @@ public class ProductoCreadoEmailHandler(
                 "📧 Nuevo Producto en Tienda DAW",
                 body,
                 true));
+            // P5: persiste la fila del outbox (el delivery service la enviara al broker).
+            await dbContext.SaveChangesAsync();
             Log.Information("📧 [EMAIL] Notificación enviada: Producto creado ID={ProductoId}", producto.Id);
         } catch (Exception ex) {
             // Mejor esfuerzo: email-service no disponible → se registra y sigue.

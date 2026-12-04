@@ -1,4 +1,5 @@
 using FluentAssertions;
+using MassTransit.MongoDbIntegration;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -25,7 +26,7 @@ public class PedidosNativeRepositoryTests {
         _mockDatabase.Setup(d => d.GetCollection<Pedido>("pedidos", null))
             .Returns(_mockCollection.Object);
 
-        _repository = new PedidosNativeRepository(_mockDatabase.Object, _mockLogger.Object);
+        _repository = new PedidosNativeRepository(_mockDatabase.Object, new Mock<MongoDbContext>().Object, _mockLogger.Object);
     }
 
     private Mock<IMongoDatabase> _mockDatabase = null!;
