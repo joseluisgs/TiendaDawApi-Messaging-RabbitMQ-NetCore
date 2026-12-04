@@ -11,4 +11,9 @@
         <PackageReference Include="Serilog.Sinks.Console"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- P3: contratos de mensajería (BorrarArchivo) + AddTiendaMessaging (MassTransit) -->
+        <ProjectReference Include="..\..\BuildingBlocks\BuildingBlocks.csproj"/>
+    </ItemGroup>
+
 </Project>

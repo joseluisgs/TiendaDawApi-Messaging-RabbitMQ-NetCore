@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
+using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
+using MassTransit;
 using MediatR;
 using Microsoft.AspNetCore.OutputCaching;
 using Refit;
@@ -34,6 +36,7 @@ public record UpdateProductoImageCommand(long Id, IFormFile Image)
 public class UpdateProductoImageCommandHandler(
     IProductoRepository repository,
     IStorageApi storageApi,
+    IPublishEndpoint publishEndpoint,
     IMediator mediator,
     ICacheService cacheService,
     IOutputCacheStore outputCacheStore)
@@ -64,10 +67,12 @@ public class UpdateProductoImageCommandHandler(
         }
 
         if (producto.IsLocalImage() && !string.IsNullOrWhiteSpace(producto.Imagen)) {
+            // 🎓 P3 · borrado de la imagen anterior por el BUS: lo ejecuta el
+            // consumidor de storage (idempotente); el upload sigue por Refit.
             try {
-                await storageApi.DeleteAsync(producto.Imagen);
+                await publishEndpoint.Publish(new BorrarArchivo(producto.Imagen));
             } catch (Exception ex) {
-                Log.Warning(ex, "storage no disponible: no se borró la imagen anterior {Imagen}", producto.Imagen);
+                Log.Warning(ex, "el bus no disponible: no se publicó el borrado de la imagen anterior {Imagen}", producto.Imagen);
             }
         }
 
