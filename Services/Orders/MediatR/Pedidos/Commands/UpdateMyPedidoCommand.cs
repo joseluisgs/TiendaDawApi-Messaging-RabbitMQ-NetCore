@@ -10,6 +10,8 @@ using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Pedidos;
 using TiendaApi.Api.Services.Cache;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
 namespace TiendaApi.Api.MediatR.Pedidos.Commands;
 
 /// <summary>
@@ -22,6 +24,7 @@ public record UpdateMyPedidoCommand(string Id, long UserId, UpdatePedidoDto Dto)
 ///     Handler del comando UpdateMyPedidoCommand.
 /// </summary>
 public class UpdateMyPedidoCommandHandler(
+    IPublishEndpoint publishEndpoint,
     IPedidosRepository repository,
     IMediator mediator,
     ICacheService cacheService,
@@ -57,6 +60,7 @@ public class UpdateMyPedidoCommandHandler(
         // Tiempo real por WebSocket Y SignalR (dueño + admins): antes no se
         // publicaba nada y la actualización propia no llegaba a ningún canal.
         await mediator.Publish(new PedidoActualizadoNotification(dto), cancellationToken);
+        await publishEndpoint.Publish(OrdersProyeccion.De(updated), cancellationToken);
 
         return Result.Success<PedidoDto, DomainError>(dto);
     }

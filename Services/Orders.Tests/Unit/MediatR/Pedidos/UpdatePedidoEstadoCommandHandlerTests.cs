@@ -45,7 +45,7 @@ public class UpdatePedidoEstadoCommandHandlerTests {
         repository.Setup(r => r.FindByIdAsync("PED-2024-0001")).ReturnsAsync(pedido!);
         repository.Setup(r => r.UpdateAsync(It.IsAny<Pedido>())).ReturnsAsync((Pedido p) => p);
 
-        var handler = new UpdatePedidoEstadoCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new UpdatePedidoEstadoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =
@@ -61,7 +61,7 @@ public class UpdatePedidoEstadoCommandHandlerTests {
         var mediator = new Mock<IMediator>();
         var cacheService = new Mock<ICacheService>();
 
-        var handler = new UpdatePedidoEstadoCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new UpdatePedidoEstadoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =
@@ -79,7 +79,7 @@ public class UpdatePedidoEstadoCommandHandlerTests {
 
         repository.Setup(r => r.FindByIdAsync("PED-9999-9999")).ReturnsAsync((Pedido?)null);
 
-        var handler = new UpdatePedidoEstadoCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new UpdatePedidoEstadoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =

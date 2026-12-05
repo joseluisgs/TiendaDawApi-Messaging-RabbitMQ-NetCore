@@ -18,6 +18,9 @@ using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Catalog;
 using TiendaApi.Api.Services.Identity;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
+using ValidationResult = FluentValidation.Results.ValidationResult;
 namespace TiendaApi.Api.MediatR.Pedidos.Commands;
 
 /// <summary>
@@ -38,6 +41,7 @@ public record CreatePedidoCommand(long UserId, PedidoRequestDto Dto)
 ///     quien lo protege con su propia transacción (204 · 404 · 422).
 /// </summary>
 public class CreatePedidoCommandHandler(
+    IPublishEndpoint publishEndpoint,
     IPedidosRepository pedidosRepository,
     ICatalogApi catalogApi,
     IUsersApi usersApi,
@@ -123,6 +127,7 @@ public class CreatePedidoCommandHandler(
 
         PedidoDto dto = pedidoGuardado.ToDto();
         await mediator.Publish(new PedidoCreadoNotification(dto), cancellationToken);
+        await publishEndpoint.Publish(OrdersProyeccion.De(pedidoGuardado), cancellationToken);
 
         await cacheService.RemoveAsync($"pedidos:{pedidoGuardado.Id}");
         await outputCacheStore.EvictByTagAsync("pedidos", cancellationToken);

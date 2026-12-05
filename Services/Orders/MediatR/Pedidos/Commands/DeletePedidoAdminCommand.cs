@@ -10,6 +10,8 @@ using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Pedidos;
 using TiendaApi.Api.Services.Cache;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
 namespace TiendaApi.Api.MediatR.Pedidos.Commands;
 
 /// <summary>
@@ -22,6 +24,7 @@ public record DeletePedidoAdminCommand(string Id)
 ///     Handler del comando DeletePedidoAdminCommand.
 /// </summary>
 public class DeletePedidoAdminCommandHandler(
+    IPublishEndpoint publishEndpoint,
     IPedidosRepository repository,
     IMediator mediator,
     ICacheService cacheService,
@@ -54,6 +57,7 @@ public class DeletePedidoAdminCommandHandler(
 
         Log.Information("Notificación publicada para pedido eliminado por admin ID: {PedidoId}", request.Id);
 
-        return UnitResult.Success<DomainError>();
+                await publishEndpoint.Publish(OrdersProyeccion.De(pedido, isDeleted: true), cancellationToken);
+return UnitResult.Success<DomainError>();
     }
 }

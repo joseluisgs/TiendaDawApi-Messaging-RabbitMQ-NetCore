@@ -26,7 +26,7 @@ public class UpdatePedidoAdminCommandHandlerTests {
         repository.Setup(r => r.UpdateAsync(It.IsAny<Pedido>())).ReturnsAsync((Pedido p) => p);
 
         var dto = new UpdatePedidoDto { Estado = "Enviado", DireccionEnvio = "Nueva direccion" };
-        var handler = new UpdatePedidoAdminCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new UpdatePedidoAdminCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =
@@ -44,7 +44,7 @@ public class UpdatePedidoAdminCommandHandlerTests {
         repository.Setup(r => r.FindByIdAsync("PED-9999-9999")).ReturnsAsync((Pedido?)null);
 
         var dto = new UpdatePedidoDto { Estado = "Enviado" };
-        var handler = new UpdatePedidoAdminCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new UpdatePedidoAdminCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =
@@ -66,7 +66,7 @@ public class UpdatePedidoAdminCommandHandlerTests {
         repository.Setup(r => r.UpdateAsync(It.IsAny<Pedido>())).ReturnsAsync((Pedido p) => p);
 
         var dto = new UpdatePedidoDto { Estado = "Enviado" };
-        var handler = new UpdatePedidoAdminCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new UpdatePedidoAdminCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         await handler.Handle(new UpdatePedidoAdminCommand("PED-2024-0001", dto), CancellationToken.None);
@@ -92,7 +92,7 @@ public class UpdatePedidoAdminCommandHandlerTests {
         repository.Setup(r => r.UpdateAsync(It.IsAny<Pedido>())).ReturnsAsync((Pedido p) => p);
 
         var dto = new UpdatePedidoDto { DireccionEnvio = "Calle Nueva 1" };
-        var handler = new UpdatePedidoAdminCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new UpdatePedidoAdminCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         await handler.Handle(new UpdatePedidoAdminCommand("PED-2024-0001", dto), CancellationToken.None);

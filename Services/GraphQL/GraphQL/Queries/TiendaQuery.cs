@@ -118,39 +118,42 @@ public class TiendaQuery {
     /// <summary>
     ///     Obtiene TODOS los pedidos. Solo administradores.
     /// </summary>
-    /// <param name="ordersApi">Cliente Refit de orders.</param>
+    /// <param name="proyeccion">Repositorio de la proyección local (Fase B · B2).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Lista de pedidos (DTOs, no entidades).</returns>
     [Authorize("AdminOnly")]
     public async Task<IReadOnlyList<PedidoDto>> GetPedidos(
-        [Service] IOrdersApi ordersApi,
+        [Service] IProyeccionRepository proyeccion,
         CancellationToken ct = default) {
-        return await ordersApi.GetPedidosAsync();
+        // Fase B · B2: ya no se llama a orders por REST.
+        return await proyeccion.GetPedidosAsync(ct);
     }
 
     /// <summary>
     ///     Obtiene MIS pedidos: los del usuario autenticado.
-    ///     🎓 El filtro lo aplica <b>orders</b> en <c>/me</c> con el JWT que llega
-    ///     en la cabecera: aquí no se decide nada, así que es imposible devolver
-    ///     pedidos de otro usuario.
+    ///     🎓 El filtro que hacía <b>orders</b> con el JWT pasa a ser una
+    ///     condición sobre la copia local (B2): misma semántica, cero llamada de
+    ///     red. El claim del JWT sigue siendo la única fuente de "quién soy", y
+    ///     aquí no se decide nada más, así que es imposible devolver pedidos de
+    ///     otro usuario.
     /// </summary>
     /// <param name="user">Usuario autenticado (claims del JWT).</param>
-    /// <param name="ordersApi">Cliente Refit de orders.</param>
+    /// <param name="proyeccion">Repositorio de la proyección local (Fase B · B2).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Lista de pedidos del usuario autenticado.</returns>
     [Authorize]
     public async Task<IReadOnlyList<PedidoDto>> GetMisPedidos(
         ClaimsPrincipal user,
-        [Service] IOrdersApi ordersApi,
+        [Service] IProyeccionRepository proyeccion,
         CancellationToken ct = default) {
-        // Comprobación local mínima: si no hay identidad, no se llama (evita
-        // que un token sin claims pida /me y reciba un 401 opaco).
+        // Comprobación local mínima: si no hay identidad, no se consulta (evita
+        // que un token sin claims devuelva una lista vacía opaca).
         string? claim = user.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        if (claim is null || !long.TryParse(claim, out _)) {
+        if (claim is null || !long.TryParse(claim, out long userId)) {
             throw new GraphQLException(
                 "No se pudo identificar al usuario autenticado (falta el claim NameIdentifier).");
         }
 
-        return await ordersApi.GetMisPedidosAsync();
+        return await proyeccion.GetMisPedidosAsync(userId, ct);
     }
 }

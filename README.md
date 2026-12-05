@@ -28,7 +28,7 @@ operación principal sigue funcionando y **ningún aviso se pierde**.
 | Transacción única (negocio + mensaje en un solo commit) | ✅ en catalog, identity y orders |
 | Tests | ✅ **808** (unit + integración con Testcontainers, incl. contenedor RabbitMQ) |
 | Suites E2E | ✅ 4 canales (Automation, Newman, Bruno local, Bruno Docker) |
-| **Fase B · proyecciones** | ✅ **GraphQL lee sus propias copias** de catalog (`graphql_db` + backfill por snapshot + consumidor del bus); statistics y backup pendientes (B2/B3) |
+| **Fase B · proyecciones** | ✅ **GraphQL completo**: lee de `graphql_db` productos, categorías **y pedidos** (backfill por rutas internas + `ConcurrentMessageLimit=1` para no perder el orden); statistics y backup pendientes (B3/B4) |
 
 Las lecturas síncronas (queries) y el gateway **siguen en REST**: no cambia la
 API pública ni las suites E2E. El criterio es simple — *si hace falta la
