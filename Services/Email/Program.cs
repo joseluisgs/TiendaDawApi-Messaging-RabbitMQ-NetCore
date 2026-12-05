@@ -40,9 +40,9 @@ try {
     builder.Services.AddSingleton(new DiagnosticContext(Log.Logger));
     builder.Services.AddSingleton<IDiagnosticContext>(sp => sp.GetRequiredService<DiagnosticContext>());
 
-    // Microservicio email: cola de envío SMTP (mejor esfuerzo). API interna
-    // (/internal/emails) consumida por identity, orders y catalog con Refit: el
-    // request responde rápido y el BackgroundService mueve la cola con Polly.
+    // Microservicio email: cola de envío SMTP (mejor esfuerzo). La API interna
+    // POST /internal/emails se borró en P7: los avisos llegan por el bus y
+    // el BackgroundService mueve la cola con Polly.
     builder.Services.AddEmail(builder.Environment);
 
     // P2 · El consumidor del bus: recibe EnviarEmail (RabbitMQ) y lo encola en
@@ -64,7 +64,7 @@ try {
     Log.Information("email-service · Cola de envío SMTP (mejor esfuerzo)");
     Log.Information("=================================================================");
     Log.Information("URL:         {Urls}", builder.Configuration["Urls"]);
-    Log.Information("INTERNO:     POST /internal/emails → 202 y encola; el envío va en BackgroundService");
+    Log.Information("BUS:         consume EnviarEmail de RabbitMQ y lo encola para el BackgroundService");
     Log.Information("CONSUMIDORES: identity (bienvenida) · orders (5 avisos) · catalog (producto, reporte)");
     Log.Information("=================================================================");
 

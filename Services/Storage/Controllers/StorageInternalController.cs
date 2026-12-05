@@ -7,11 +7,14 @@ namespace TiendaApi.Api.Controllers;
 
 /// <summary>
 ///     API interna de <c>storage</c> (rutas <c>/internal/*</c>, R7): la consume
-///     <b>catalog</b> por Refit para subir y borrar las imágenes de productos.
+///     <b>catalog</b> por Refit para subir las imágenes de productos.
 ///     🎓 R5 · dueño del dato = quien escribe: los ficheros los guarda (y sirve)
 ///     storage, así que el upload pasa por aquí y no directamente por catalog.
 ///     El cliente NUNCA llega a estas rutas (no hay ruta en el gateway) y solo es
 ///     accesible por la red interna (R12).
+///     🎓 P7/D2: el <b>DELETE interno ya no existe</b> — el borrado de imágenes
+///     viaja por el bus (<c>BorrarArchivo</c>, P3), así que esta API interna solo
+///     conserva el upload.
 ///     Respuesta: la ruta relativa pública (<c>/images/uploads/…</c>), que es la
 ///     que catalog guarda en la columna <c>imagen</c> y la que el gateway sirve.
 /// </summary>
@@ -44,22 +47,6 @@ public class StorageInternalController(IStorageService storageService, ILogger<S
 
         logger.LogInformation("Fichero guardado: {Url}", resultado.Value);
         return Created(resultado.Value, new StorageFileDto(resultado.Value));
-    }
-
-    /// <summary>
-    ///     Elimina un fichero por su ruta pública. Idempotente: si no existe, 204 igual.
-    /// </summary>
-    /// <param name="url">Ruta pública del fichero (<c>/images/uploads/…</c>).</param>
-    /// <returns>204 No Content.</returns>
-    [HttpDelete("files")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public async Task<IActionResult> Delete([FromQuery] string url) {
-        if (string.IsNullOrWhiteSpace(url)) {
-            return BadRequest(new { message = "Debe indicar la ruta del archivo" });
-        }
-
-        await storageService.DeleteFileAsync(url);
-        return NoContent();
     }
 }
 

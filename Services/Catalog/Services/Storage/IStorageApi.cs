@@ -20,11 +20,6 @@ public interface IStorageApi {
     [Multipart]
     [Post("/internal/storage/files")]
     Task<StorageFileDto> UploadAsync(StreamPart file, [Query] string folder = "productos");
-
-    /// <summary>Elimina un fichero por su ruta pública (idempotente).</summary>
-    /// <param name="url">Ruta pública (<c>/images/uploads/…</c>).</param>
-    [Delete("/internal/storage/files")]
-    Task DeleteAsync([Query] string url);
 }
 
 /// <summary>Ruta pública del fichero guardado.</summary>

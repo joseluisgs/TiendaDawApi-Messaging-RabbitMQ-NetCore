@@ -234,8 +234,8 @@ sequenceDiagram
     O-->>G: 201 Created
     G-->>C: 201 Created
     par notificación
-        O->>E: POST /internal/emails (mejor esfuerzo)
-        E-->>O: 202 encolado
+        O->>E: publica 2 avisos · bus (outbox en el MISMO commit)
+        Note over E: si email está caído,<br/>la cola retiene el mensaje
     and tiempo real
         O->>S: evento PedidoCreado (hub /hubs/pedidos)
         S->>G: proxy del WebSocket
@@ -311,4 +311,5 @@ TiendaDawApi-MicroServices-ApiGateway-NetCore/
 
 **Siguiente**: [36 · API Gateway (YARP)](36-api-gateway-yarp.md) ·
 [37 · Resiliencia (Polly)](37-resiliencia-polly.md) ·
-[38 · Comunicación entre microservicios](38-comunicacion-microservicios.md)
+[38 · Comunicación entre microservicios](38-comunicacion-microservicios.md) ·
+[39 · Mensajería con RabbitMQ y MassTransit](39-mensajeria-rabbitmq-masstransit.md)

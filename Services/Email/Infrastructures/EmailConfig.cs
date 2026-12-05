@@ -8,7 +8,8 @@ namespace TiendaApi.Api.Infrastructures;
 ///     Extensiones de configuración de servicios de email del microservicio.
 ///     🎓 A diferencia del monolito (donde en desarrollo no había consumidor), aquí
 ///     la cola (Channel + <see cref="EmailBackgroundService" />) está SIEMPRE activa:
-///     el endpoint <c>POST /internal/emails</c> la alimenta y el consumidor envía.
+///     la alimenta el consumidor del bus <c>EnviarEmailConsumer</c> (P2); la API
+///     interna <c>POST /internal/emails</c> se borró en P7.
 ///     Desarrollo: MemoryEmailService (solo loguea, no envía nada real).
 ///     Producción: MailKitEmailService (SMTP real con pipeline Polly).
 /// </summary>
