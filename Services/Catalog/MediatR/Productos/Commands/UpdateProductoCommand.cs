@@ -15,6 +15,9 @@ using TiendaApi.Api.Repositories.Productos;
 using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Productos;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
+using ValidationResult = FluentValidation.Results.ValidationResult;
 namespace TiendaApi.Api.MediatR.Productos.Commands;
 
 /// <summary>
@@ -27,6 +30,7 @@ public record UpdateProductoCommand(long Id, ProductoRequestDto Dto)
 ///     Handler del comando UpdateProductoCommand.
 /// </summary>
 public class UpdateProductoCommandHandler(
+    IPublishEndpoint publishEndpoint,
     IProductoRepository productoRepository,
     ICategoriaRepository categoriaRepository,
     IValidator<ProductoRequestDto> validator,
@@ -75,6 +79,7 @@ public class UpdateProductoCommandHandler(
 
         // 🎓 Orden correcto: PRIMERO replicar (Publish → sync a MongoDB), DESPUÉS invalidar.
         await mediator.Publish(new ProductoActualizadoNotification(dto, precioAnterior), cancellationToken);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(dto), cancellationToken);
 
         if (dto.Stock <= StockBajoUmbral) {
             await mediator.Publish(new ProductoStockBajoNotification(dto, StockBajoUmbral), cancellationToken);

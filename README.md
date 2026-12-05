@@ -26,8 +26,9 @@ operación principal sigue funcionando y **ningún aviso se pierde**.
 | Email, borrado de imagen y precio histórico | ✅ por el bus (3 colas, 3 consumidores) |
 | Outbox transaccional (PostgreSQL + MongoDB) | ✅ broker caído → fila persistida → entrega al volver |
 | Transacción única (negocio + mensaje en un solo commit) | ✅ en catalog, identity y orders |
-| Tests | ✅ 806 (unit + integración con Testcontainers, incl. contenedor RabbitMQ) |
+| Tests | ✅ **808** (unit + integración con Testcontainers, incl. contenedor RabbitMQ) |
 | Suites E2E | ✅ 4 canales (Automation, Newman, Bruno local, Bruno Docker) |
+| **Fase B · proyecciones** | ✅ **GraphQL lee sus propias copias** de catalog (`graphql_db` + backfill por snapshot + consumidor del bus); statistics y backup pendientes (B2/B3) |
 
 Las lecturas síncronas (queries) y el gateway **siguen en REST**: no cambia la
 API pública ni las suites E2E. El criterio es simple — *si hace falta la

@@ -1,6 +1,11 @@
 using BuildingBlocks.Http;
+using BuildingBlocks.Messaging;
+using MassTransit;
+using Microsoft.EntityFrameworkCore;
 using Refit;
 using Serilog;
+using TiendaApi.Api.Data;
+using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Catalog;
 using TiendaApi.Api.Services.Orders;
 
@@ -39,6 +44,20 @@ public static class ServicesConfig {
                 new Uri(configuration["Services:Orders"] ?? "http://localhost:5106"))
             .AddHttpMessageHandler<AuthorizationForwardingHandler>()
             .AddTiendaResilience();
+
+        // ── Fase B · B1: la proyección local ───────────────────────────────
+        // 🎓 GraphQL pasa de "BFF sin BD" a leer sus propias copias de catalog
+        // (productos y categorías): la BD es graphql_db en el mismo PostgreSQL
+        // y la crea el propio servicio con EnsureCreated (patrón del repo).
+        string connectionString = configuration.GetConnectionString("DefaultConnection")
+            ?? "Host=localhost;Database=graphql_db;Username=admin;Password=admin123";
+        services.AddDbContext<ProyeccionDbContext>(options => options.UseNpgsql(connectionString));
+        services.AddScoped<IProyeccionRepository, ProyeccionRepository>();
+
+        // 🎓 Consumidor del bus: mantiene la proyección viva con los eventos
+        // Proyectar{Producto,Categoria,Proveedor} que publica catalog.
+        services.AddTiendaMessaging(configuration,
+            cfg => cfg.AddConsumer<CatalogoProyeccionConsumer>());
 
         return services;
     }

@@ -12,6 +12,8 @@ using TiendaApi.Api.Repositories.Productos;
 using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Productos;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
 namespace TiendaApi.Api.MediatR.Productos.Commands;
 
 /// <summary>
@@ -24,6 +26,7 @@ public record UpdateProductoPartialCommand(long Id, ProductoPatchDto Dto)
 ///     Handler del comando UpdateProductoPartialCommand.
 /// </summary>
 public class UpdateProductoPartialCommandHandler(
+    IPublishEndpoint publishEndpoint,
     IProductoRepository repository,
     IMediator mediator,
     ICacheService cacheService,
@@ -49,6 +52,7 @@ public class UpdateProductoPartialCommandHandler(
 
         // 🎓 Orden correcto: PRIMERO replicar (Publish → sync a MongoDB), DESPUÉS invalidar.
         await mediator.Publish(new ProductoActualizadoNotification(dto, precioAnterior), cancellationToken);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(dto), cancellationToken);
 
         if (request.Dto.Stock.HasValue && dto.Stock <= StockBajoUmbral) {
             await mediator.Publish(new ProductoStockBajoNotification(dto, StockBajoUmbral), cancellationToken);

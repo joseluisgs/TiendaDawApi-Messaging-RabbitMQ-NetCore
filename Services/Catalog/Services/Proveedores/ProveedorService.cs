@@ -16,6 +16,10 @@ using TiendaApi.Api.Repositories.Productos;
 using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Productos;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
+using ValidationResult = FluentValidation.Results.ValidationResult;
+using TiendaApi.Api.Data;
 namespace TiendaApi.Api.Services.Proveedores;
 
 /// <summary>
@@ -26,6 +30,8 @@ namespace TiendaApi.Api.Services.Proveedores;
 ///     una colisión se detecta por el índice único y se devuelve como conflicto.
 /// </summary>
 public class ProveedorService(
+    CatalogDbContext dbContext,
+    IPublishEndpoint publishEndpoint,
     IProveedorRepository repository,
     IMediator mediator,
     IProductoRepository productos,
@@ -116,6 +122,8 @@ public class ProveedorService(
             ProveedorDto result = saved.ToDto();
 
             await InvalidarCacheAsync($"proveedores:{result.Codigo}");
+        await publishEndpoint.Publish(CatalogoProyeccion.De(saved));
+        await dbContext.SaveChangesAsync();
 
             return Result.Success<ProveedorDto, DomainError>(result);
         } catch (DbUpdateException ex) {
@@ -146,6 +154,8 @@ public class ProveedorService(
 
         dto.UpdateEntity(proveedor);
         Proveedor updated = await repository.UpdateAsync(proveedor);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(updated));
+        await dbContext.SaveChangesAsync();
         ProveedorDto result = updated.ToDto();
 
         // 🎓 Orden correcto: PRIMERO replicar (Publish → sync a Mongo), DESPUÉS invalidar.
@@ -182,6 +192,8 @@ public class ProveedorService(
         }
 
         await repository.DeleteAsync(codigo);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(proveedor, isDeleted: true));
+        await dbContext.SaveChangesAsync();
         logger.LogInformation("Proveedor eliminado: {Codigo}", codigo);
 
         await InvalidarCacheAsync($"proveedores:{codigo}");

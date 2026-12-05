@@ -19,6 +19,7 @@ using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Productos;
 using TiendaApi.Api.Services.Storage;
 
+using TiendaApi.Api.Projections;
 namespace TiendaApi.Api.MediatR.Productos.Commands;
 
 /// <summary>
@@ -88,6 +89,7 @@ public class UpdateProductoImageCommandHandler(
         // El precio NO cambia al cambiar solo la imagen: precioAnterior = precio
         // actual → el handler del historial no registrará punto (correcto).
         await mediator.Publish(new ProductoActualizadoNotification(dto, dto.Precio), cancellationToken);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(dto), cancellationToken);
 
         await cacheService.RemoveAsync($"productos:{request.Id}");
         await outputCacheStore.EvictByTagAsync("productos", cancellationToken);

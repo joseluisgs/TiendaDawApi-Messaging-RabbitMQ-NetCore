@@ -15,6 +15,9 @@ using TiendaApi.Api.Repositories.Productos;
 using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Productos;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
+using ValidationResult = FluentValidation.Results.ValidationResult;
 namespace TiendaApi.Api.MediatR.Productos.Commands;
 
 /// <summary>
@@ -27,6 +30,7 @@ public record CreateProductoCommand(ProductoRequestDto Dto)
 ///     Handler del comando CreateProductoCommand.
 /// </summary>
 public class CreateProductoCommandHandler(
+    IPublishEndpoint publishEndpoint,
     IProductoRepository productoRepository,
     ICategoriaRepository categoriaRepository,
     IValidator<ProductoRequestDto> validator,
@@ -60,6 +64,7 @@ public class CreateProductoCommandHandler(
         // 🎓 Orden correcto: PRIMERO replicar (Publish → sync a MongoDB), DESPUÉS invalidar.
         // Si invalidamos antes, un lector puede repueblar la caché con el modelo de lectura viejo.
         await mediator.Publish(new ProductoCreadoNotification(dto), cancellationToken);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(dto), cancellationToken);
 
         await cacheService.RemoveAsync($"productos:categoria:{request.Dto.CategoriaId}");
         await outputCacheStore.EvictByTagAsync("productos", cancellationToken);
