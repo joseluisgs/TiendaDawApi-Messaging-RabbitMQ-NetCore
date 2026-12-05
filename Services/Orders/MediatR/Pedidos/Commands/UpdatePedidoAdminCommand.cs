@@ -11,6 +11,8 @@ using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Pedidos;
 using TiendaApi.Api.Services.Cache;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
 namespace TiendaApi.Api.MediatR.Pedidos.Commands;
 
 /// <summary>
@@ -23,6 +25,7 @@ public record UpdatePedidoAdminCommand(string Id, UpdatePedidoDto Dto)
 ///     Handler del comando UpdatePedidoAdminCommand.
 /// </summary>
 public class UpdatePedidoAdminCommandHandler(
+    IPublishEndpoint publishEndpoint,
     IPedidosRepository repository,
     IMediator mediator,
     ICacheService cacheService,
@@ -58,6 +61,7 @@ public class UpdatePedidoAdminCommandHandler(
             await mediator.Publish(new EstadoPedidoActualizadoNotification(dto, dto.Estado ?? ""), cancellationToken);
         } else {
             await mediator.Publish(new PedidoModificadoPorAdminNotification(dto), cancellationToken);
+        await publishEndpoint.Publish(OrdersProyeccion.De(updated), cancellationToken);
         }
 
         await cacheService.RemoveAsync($"pedidos:{request.Id}");

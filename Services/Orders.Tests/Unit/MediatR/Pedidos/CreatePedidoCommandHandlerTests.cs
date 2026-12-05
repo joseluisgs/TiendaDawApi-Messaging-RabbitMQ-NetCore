@@ -59,7 +59,7 @@ public class CreatePedidoCommandHandlerTests {
 
         _pedidos.Setup(r => r.SaveAsync(It.IsAny<Pedido>())).ReturnsAsync((Pedido p) => p);
 
-        _handler = new CreatePedidoCommandHandler(
+        _handler = new CreatePedidoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, 
             _pedidos.Object, _catalog.Object, _users.Object,
             _pedidoValidator.Object, _itemValidator.Object,
             _mediator.Object, _cache.Object, Mock.Of<IOutputCacheStore>());

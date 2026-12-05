@@ -1,5 +1,6 @@
 using TiendaApi.Api.Dtos.Categorias;
 using TiendaApi.Api.Dtos.Common;
+using TiendaApi.Api.Dtos.Pedidos;
 using TiendaApi.Api.Dtos.Productos;
 
 namespace TiendaApi.Api.Projections;
@@ -39,4 +40,15 @@ public interface IProyeccionRepository {
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>DTO o null.</returns>
     Task<CategoriaDto?> GetCategoriaAsync(long id, CancellationToken cancellationToken = default);
+
+    /// <summary>Todos los pedidos visibles (query <c>pedidos</c>, rol admin).</summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Lista de pedidos (B2).</returns>
+    Task<IReadOnlyList<PedidoDto>> GetPedidosAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Pedidos de un usuario (query <c>misPedidos</c>).</summary>
+    /// <param name="userId">Usuario autenticado.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Solo los pedidos de ese usuario (B2).</returns>
+    Task<IReadOnlyList<PedidoDto>> GetMisPedidosAsync(long userId, CancellationToken cancellationToken = default);
 }

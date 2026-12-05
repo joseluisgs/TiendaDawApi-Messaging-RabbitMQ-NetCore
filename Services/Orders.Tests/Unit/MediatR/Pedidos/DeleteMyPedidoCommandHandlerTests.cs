@@ -39,7 +39,7 @@ public class DeleteMyPedidoCommandHandlerTests {
         repository.Setup(r => r.FindByIdAsync("PED-2024-0001")).ReturnsAsync(pedido!);
         repository.Setup(r => r.UpdateAsync(It.IsAny<Pedido>())).ReturnsAsync((Pedido p) => p);
 
-        var handler = new DeleteMyPedidoCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new DeleteMyPedidoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         UnitResult<DomainError> result =
@@ -57,7 +57,7 @@ public class DeleteMyPedidoCommandHandlerTests {
         Pedido pedido = CreateTestPedido(2, PedidoEstado.PENDIENTE);
         repository.Setup(r => r.FindByIdAsync("PED-2024-0001")).ReturnsAsync(pedido!);
 
-        var handler = new DeleteMyPedidoCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new DeleteMyPedidoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         UnitResult<DomainError> result =
@@ -75,7 +75,7 @@ public class DeleteMyPedidoCommandHandlerTests {
         Pedido pedido = CreateTestPedido(1, PedidoEstado.ENVIADO);
         repository.Setup(r => r.FindByIdAsync("PED-2024-0001")).ReturnsAsync(pedido!);
 
-        var handler = new DeleteMyPedidoCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new DeleteMyPedidoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         UnitResult<DomainError> result =

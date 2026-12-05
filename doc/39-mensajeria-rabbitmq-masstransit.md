@@ -651,6 +651,58 @@ await transaction.CommitAsync(cancellationToken);
 > adivina**. Antes de culpar a un cambio nuevo, se mide la línea base (aquí:
 > `git stash` + medición → 131-160 ms *sin* B1, 140 ms *con* B1: idéntico).
 
+### 39.13.2. B2: pedidos en GraphQL y dos reglas nuevas
+
+Con B2 el agregador queda **completo**: productos, categorías *y* pedidos salen
+de `graphql_db`. Aparecen dos problemas que no existían en B1 y que se llevan
+dos reglas:
+
+**1 · Empujar en el arranque pierde el mensaje.** La primera versión hizo que
+la semilla de orders publicara sus pedidos… pero orders arrancaba **antes** que
+graphql, y entonces la cola `pedidos-proyeccion` **aún no existía**:
+
+```mermaid
+sequenceDiagram
+    participant O as orders (6º en arrancar)
+    participant R as RabbitMQ
+    participant G as graphql (9º)
+
+    O->>R: publica 3 pedidos de la semilla
+    R--xR: exchange SIN binding → mensaje descartado
+    Note over G: al arrancar, su cola aparece<br/>pero ya no llega nada
+    Note over O,G: medido: 7 pedidos en orders<br/>y 4 en la proyección
+```
+
+> 🎓 **Regla**: un evento solo existe si hay **alguien declarado para
+> recibirlo**. En el arranque eso no se puede garantizar, así que lo que se hace
+> es lo mismo que con el catálogo: la proyección **tira** (pull) una
+> instantánea por la ruta interna `GET /internal/pedidos` — sin JWT, sin salir
+> de la red interna. El orden de arranque deja de importar.
+
+**2 · Una proyección necesita el orden, no el rendimiento.** MassTransit entrega
+**en paralelo** por defecto. Con dos eventos del mismo pedido (alta + borrado)
+procesándose a la vez:
+
+```
+R-RETRY rabbitmq://localhost/pedidos-proyeccion
+DbUpdateException → duplicate key value violates PK_pedidos_proyeccion
+```
+
+…y, lo peor, al reintentarse el evento **más viejo acaba pisando al más nuevo**:
+un pedido quedaba `IsDeleted = true` en orders y `false` en la proyección.
+
+> 🎓 **Regla**: las proyecciones se procesan **en serie**
+> (`ConcurrentMessageLimit = 1` en el consumer). Para un espejo, el orden del
+> emisor manda sobre el rendimiento; el paralelismo se gana entre entidades
+> distintas, nunca dentro de una.
+
+| | B1 (catálogo) | B2 (pedidos) |
+| --- | --- | --- |
+| Origen de la instantánea | REST de catalog (`/api/v1/productos`) | Ruta interna de orders (`/internal/pedidos`) |
+| Concurrencia del consumer | `ConcurrentMessageLimit = 1` (añadido en B2) | `ConcurrentMessageLimit = 1` |
+| Orden en la copia | `OrderBy(Nombre)` (como el REST) | `OrderByDescending(CreatedAt)` (como el REST) |
+| Clave | `long` espejo (`ValueGeneratedNever`) | `string` (ObjectId de Mongo) |
+
 ---
 
 **Ver también**: [35 · Arquitectura de microservicios](35-arquitectura-microservicios.md) ·

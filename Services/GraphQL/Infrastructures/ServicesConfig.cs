@@ -54,10 +54,17 @@ public static class ServicesConfig {
         services.AddDbContext<ProyeccionDbContext>(options => options.UseNpgsql(connectionString));
         services.AddScoped<IProyeccionRepository, ProyeccionRepository>();
 
-        // 🎓 Consumidor del bus: mantiene la proyección viva con los eventos
-        // Proyectar{Producto,Categoria,Proveedor} que publica catalog.
-        services.AddTiendaMessaging(configuration,
-            cfg => cfg.AddConsumer<CatalogoProyeccionConsumer>());
+        // 🎓 Consumidor del bus: mantiene las proyecciones viva con los eventos
+        // Proyectar{Producto,Categoria,Proveedor} que publica catalog y con
+        // ProyectarPedido, que publica orders (Fase B · B2).
+        // Los endpoints se declaran a mano para fijar ConcurrentMessageLimit = 1:
+        // una proyección es un espejo y necesita el ORDEN del emisor (procesar en
+        // paralelo dos eventos del mismo registro producía un choque de clave
+        // primaria y, peor aún, el evento viejo pisando al nuevo).
+        services.AddTiendaMessaging(configuration, cfg => {
+            cfg.AddConsumer<CatalogoProyeccionConsumer>(c => c.ConcurrentMessageLimit = 1);
+            cfg.AddConsumer<PedidosProyeccionConsumer>(c => c.ConcurrentMessageLimit = 1);
+        });
 
         return services;
     }

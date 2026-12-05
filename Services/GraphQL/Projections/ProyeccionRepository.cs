@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Categorias;
 using TiendaApi.Api.Dtos.Common;
+using TiendaApi.Api.Dtos.Pedidos;
 using TiendaApi.Api.Dtos.Productos;
 
 namespace TiendaApi.Api.Projections;
@@ -79,6 +80,38 @@ public class ProyeccionRepository(ProyeccionDbContext dbContext) : IProyeccionRe
     }
 
     /// <summary>
+    ///     Todos los pedidos visibles (B2). El orden es
+    ///     <c>CreatedAt DESC</c>, el MISMO que devuelve <c>orders</c> por REST,
+    ///     para que la query GraphQL no cambie de resultados al migrar.
+    /// </summary>
+    public async Task<IReadOnlyList<PedidoDto>> GetPedidosAsync(
+        CancellationToken cancellationToken = default) {
+        List<PedidoProyeccion> pedidos = await dbContext.Pedidos
+            .Where(p => !p.IsDeleted)
+            .Include(p => p.Items)
+            .OrderByDescending(p => p.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        return pedidos.Select(A.D).ToList();
+    }
+
+    /// <summary>
+    ///     Pedidos de un usuario concreto (<c>misPedidos</c>, B2): el filtro que
+    ///     antes hacía orders con el JWT ahora es una condición sobre la copia
+    ///     local — misma semántica, cero llamada de red.
+    /// </summary>
+    public async Task<IReadOnlyList<PedidoDto>> GetMisPedidosAsync(long userId,
+        CancellationToken cancellationToken = default) {
+        List<PedidoProyeccion> pedidos = await dbContext.Pedidos
+            .Where(p => !p.IsDeleted && p.UserId == userId)
+            .Include(p => p.Items)
+            .OrderByDescending(p => p.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        return pedidos.Select(A.D).ToList();
+    }
+
+    /// <summary>
     ///     De la fila de proyección al MISMO DTO que devolvía catalog por REST:
     ///     el esquema GraphQL no cambia, solo cambia de dónde salen los datos.
     /// </summary>
@@ -100,5 +133,31 @@ public class ProyeccionRepository(ProyeccionDbContext dbContext) : IProyeccionRe
 
         internal static CategoriaDto D(CategoriaProyeccion c) =>
             new(c.Id, c.Nombre, c.Descripcion, c.CreatedAt, c.UpdatedAt);
+
+        internal static PedidoDto D(PedidoProyeccion p) =>
+            new(
+                p.Id,
+                p.UserId,
+                new DestinatarioDto {
+                    NombreCompleto = p.DestinatarioNombre ?? string.Empty,
+                    Email = p.DestinatarioEmail ?? string.Empty,
+                    Telefono = p.DestinatarioTelefono,
+                    Direccion = new DireccionDto {
+                        Calle = p.DireccionCalle ?? string.Empty,
+                        Numero = p.DireccionNumero,
+                        Ciudad = p.DireccionCiudad ?? string.Empty,
+                        Provincia = p.DireccionProvincia,
+                        Pais = p.DireccionPais ?? string.Empty,
+                        CodigoPostal = p.DireccionCodigoPostal
+                    }
+                },
+                p.Items
+                    .Select(i => new PedidoItemDto(
+                        i.ProductoId, i.NombreProducto, i.Cantidad, i.Precio, i.Subtotal))
+                    .ToList(),
+                p.Total,
+                p.Estado,
+                p.DireccionEnvio,
+                p.CreatedAt);
     }
 }
