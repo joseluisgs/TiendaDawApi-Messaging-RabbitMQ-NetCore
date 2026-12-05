@@ -75,7 +75,7 @@ var producto = await catalogApi.GetProductoAsync(id, ct);   // GET → catalog:5
 flowchart LR
     ORD["orders"] -->|"nombre / precio / stock<br/>y descuento atómico"| CAT["catalog"]
     ORD -->|"valida usuario"| ID["identity"]
-    ORD -->|"5 avisos de pedido"| MAIL["email"]
+    ORD -.->|"5 avisos de pedido · **bus**"| MAIL["email"]
     EST["statistics"] --> CAT
     EST --> ID
     EST --> ORD
@@ -85,11 +85,13 @@ flowchart LR
     GQL --> ID
     GQL --> ORD
     GQL --> HIST
-    CAT -->|"historial-precios y vistas"| HIST
-    CAT -->|"producto creado · reporte"| MAIL
-    CAT -->|"guarda/borra imágenes"| STO["storage"]
+    CAT -->|"serie de precios · feed de vistas (Refit)"| HIST
+    CAT -.->|"puntos de precio · **bus**"| HIST
+    CAT -.->|"producto creado · reporte · **bus**"| MAIL
+    CAT -->|"guarda imagen (Refit)"| STO["storage"]
+    CAT -.->|"borra imagen · **bus**"| STO
     ID -->|"me/feed"| HIST
-    ID -->|"email de bienvenida"| MAIL
+    ID -.->|"email de bienvenida · **bus**"| MAIL
 
     style CAT fill:#e67e22,color:#fff
     style ORD fill:#9b59b6,color:#fff
@@ -99,8 +101,15 @@ flowchart LR
 
 **Lectura**: `catalog` es el nodo más consultado (es el dueño del catálogo);
 `statistics` y `graphql` son **agregadores puros** (leen a todos);
-`email` y `historical` son **hojas**: nadie depende de ellos para una
-respuesta (los avisos son mejor esfuerzo y el histórico es complementario).
+`email` y `historical` son **hojas**: nadie depende de ellos para una respuesta.
+
+**Los trazos discontinuos son el bus** (RabbitMQ + MassTransit): los avisos
+—bienvenida, pedido, producto, borrado de imagen y puntos de precio— **no son
+llamadas**, son hechos publicados en una cola. La línea continua es REST con
+Refit (ver más abajo y [39](39-mensajeria-rabbitmq-masstransit.md)). Un mismo
+par de servicios puede usar los dos canales para cosas distintas: `catalog` le
+*pide* la serie a `historical` por REST y le *publica* un punto de precio por
+el bus, porque son operaciones con requisitos opuestos (respuesta vs. aviso).
 
 **Regla de dependencias**: los grafos **no tienen ciclos de negocio** — un
 servicio no depende de otro que dependa de él en la misma operación (los ciclos
@@ -117,9 +126,18 @@ publican en el gateway** (ver [36](36-api-gateway-yarp.md)):
 | GET | `/internal/users/activos` (identity) | catalog | Usuarios activos (reporte semanal) |
 | POST | `/internal/productos/{id}/stock/decremento` (catalog) | orders | Descuento atómico con validación: `204` ok · `404` · `422` stock insuficiente |
 | POST | `/api/catalog/internal/{productos,categorias,proveedores}/import` (catalog) | backup | Upsert por clave con IDs explícitos |
-| POST · DELETE | `/internal/storage/files` (storage) | catalog | Guarda/borra imágenes |
-| POST | `/internal/emails` (email) | identity, orders, catalog | Encola avisos (responde `202` y encola) |
+| POST | `/internal/storage/files` (storage) | catalog | Guarda imágenes (el **borrado** ya no es HTTP: va por el bus) |
 | GET · POST | `/internal/historial/*` (historical) | catalog, identity | Serie de precios, feed y escritura del dual-write |
+
+> 🎓 **Cambio respecto al monolito**: dos rutas de la tabla original **ya no
+> existen** porque su operación viaja por el bus en vez de por Refit —
+> `POST /internal/emails` (los avisos → cola `enviar-email`) y el
+> `DELETE /internal/storage/files` (borrado de imagen → cola `borrar-archivo`).
+> El `POST` de storage **se queda**: subir un fichero sí necesita la respuesta,
+> porque el `orders`/`catalog` tiene que guardar la URL que storage devuelve.
+> Regla aplicada para decidirlo: *si hace falta la respuesta → REST; si solo
+> hace falta que pase algo → bus* (ver
+> [39](39-mensajeria-rabbitmq-masstransit.md)).
 
 **Por qué prefijos distintos** (`/internal/…` y `/api/catalog/internal/…`):
 cada servicio es dueño de su espacio de rutas; el prefijo largo de catalog
@@ -163,40 +181,56 @@ usuario no depende de un servicio secundario**.
 
 | Operación | Si el destinatario cae |
 | --- | --- |
-| **Aviso de email** (`POST /internal/emails`) | `try/catch` + `Log.Warning` en el handler: el pedido, el registro o el producto **se crean igual** (mejor esfuerzo, como en el monolito) |
+| **Aviso de email** (publicado en el bus) | El mensaje se escribe en el **outbox** dentro de la MISMA transacción que el negocio: el pedido/registro/producto se crea igual **y** el aviso no se pierde (espera en la cola a que `email` vuelva) — ver [39](39-mensajeria-rabbitmq-masstransit.md) |
 | **Validación de usuario / stock** | **Sí** se propaga el error: sin verificar, no se crea el pedido (fail-closed) |
 | **Histórico / feed** | Lectura complementaria: si `historical` cae, la vista de histórico falla pero el producto se sirve |
 
-**El ejemplo del email en pedidos**: al crear un pedido se disparan dos avisos
-(admin y cliente). Si `email` está caído:
+**El ejemplo del email en pedidos**: al crear un pedido se publican dos avisos
+(admin y cliente). Si `email` está caído en ese instante:
 
 ```
-[13:04:47 WRN] PedidoCreadoClienteEmailHandler: email-service no disponible, no se encoló el aviso
-[13:04:56 WRN] PedidoCreadoEmailHandler: email-service no disponible, no se encoló el aviso
+[13:04:47 INF] PedidoCreadoEmailHandler: publicado en el outbox (fila persistida)
 [13:04:56 INF] HTTP POST /api/v1/pedidos/me responded 201   ← el pedido SALE
+   ... email-service caído durante 3 minutos ...
+[13:07:41 INF] [EMAIL] Encolado desde el bus: Pedido #... confirmado → cliente
+[13:07:41 INF] [EMAIL] Encolado desde el bus: Nuevo Pedido #... → admin@tienda.com
 ```
 
-La política de resiliencia ([37](37-resiliencia-polly.md)) hace el trabajo
-sucio (timeouts, reintentos seguros, circuito) y el `try/catch` del handler
-decide que **el negocio no puede esperar al correo**.
+**Ya no hay línea de `WRN ... no se encoló el aviso`**: antes, la resiliencia
+([37](37-resiliencia-polly.md)) reintentaba la llamada y, si se agotaba, el
+aviso se perdía en silencio. Ahora la cola retiene el mensaje y **la entrega
+espera a que el servicio vuelva** — es la diferencia entre *reintentar* y *no
+perder*.
 
 ## 38.7. Qué NO se usa (y por qué)
 
+> 🎓 **Nota de evolución**: en la variante base (monolito/CQRS/micro) aquí
+> decía *"colas de mensajes: fuera de alcance didáctico"*. **Esa frase ya no
+> aplica**: este repositorio añade RabbitMQ + MassTransit con outbox
+> transaccional para los avisos. Ver
+> [39 · Mensajería con RabbitMQ y MassTransit](39-mensajeria-rabbitmq-masstransit.md).
+
 | Tecnología | Por qué no está |
 | --- | --- |
-| **Colas de mensajes** (RabbitMQ…) | Fuera de alcance didáctico: la infraestructura y la teoría de entrega no se cubren en 2DAW |
-| **gRPC** | REST con Refit unifica el transporte: un solo estilo de llamada para todo el proyecto |
-| **Event bus / Sagas** | Sin bus no hay eventos entre servicios: la comunicación es **explícita y synchronous** (y se documenta como limitación) |
-| **Eventos de dominio entre servicios** | Los domain events de MediatR siguen existiendo, pero **dentro** de un servicio (p.ej. catalog: PostgreSQL → read model). Entre servicios no cruzan procesos |
+| **gRPC** | REST con Refit unifica el transporte **síncrono**: un solo estilo de llamada para todo el proyecto |
+| **Kafka / event streaming** | Para *avisar* basta una cola con un consumidor; el streaming con replay y particiones es un tema posterior |
+| **Sagas** | Los commands son atómicos (transacción única, ver [39](39-mensajeria-rabbitmq-masstransit.md)): no hay proceso multi-paso que compense |
+| **Eventos de dominio entre servicios** | Los domain events de MediatR siguen existiendo, pero **dentro** de un servicio (p.ej. catalog: PostgreSQL → read model). Entre servicios los hechos viajan **publicados en el bus** (bienvenida, pedido, borrado, precio) |
 | **Headers `X-User-Id`** | La identidad viaja en el **propio `Authorization: Bearer`**: mismo token, mismo significado, sin identidad falsificable |
 
-**La contrapartida asumida**: al llamar de forma síncrona, si un servicio
-dependiente está caído, la operación que lo necesita **falla** (o se degrada si
-es mejor esfuerzo). Por eso la resiliencia de [37](37-resiliencia-polly.md) no
-es opcional: es lo que hace usable la arquitectura.
+**La contrapartida asumida** se reparte ahora por canales:
+
+- **Síncrono (REST + [37](37-resiliencia-polly.md))**: si el servicio que
+  *necesitas* para responder está caído, la operación falla o se degrada — por
+  eso la resiliencia no es opcional.
+- **Asíncrono (bus)**: el emisor **no espera** a nadie; el riesgo se traslada a
+  *retraso* en la entrega, nunca a pérdida (outbox). Ese es el intercambio que
+  hace esta variante: un poco más de infraestructura a cambio de que los
+  avisos dejen de depender del ánimo de la red.
 
 ---
 
 **Ver también**: [35 · Arquitectura de microservicios](35-arquitectura-microservicios.md) ·
 [36 · API Gateway (YARP)](36-api-gateway-yarp.md) ·
-[37 · Resiliencia (Polly)](37-resiliencia-polly.md)
+[37 · Resiliencia (Polly)](37-resiliencia-polly.md) ·
+[39 · Mensajería con RabbitMQ y MassTransit](39-mensajeria-rabbitmq-masstransit.md)

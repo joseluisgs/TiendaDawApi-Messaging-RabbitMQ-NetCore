@@ -9,7 +9,7 @@ namespace TiendaApi.Api.Consumers;
 ///     Consumidor del comando <c>EnviarEmail</c> (bus RabbitMQ, P2): valida y
 ///     ENCOLA en el <see cref="Channel{TMessage}" /> que ya consume el
 ///     <see cref="EmailBackgroundService" /> — exactamente lo que hacía
-///     <c>InternalEmailsController</c> por HTTP, pero desacoplado: el productor
+///     <c>InternalEmailsController</c> (borrado en P7) por HTTP, pero desacoplado: el productor
 ///     (identity, catalog, orders) publica sin necesitar que email-service esté
 ///     vivo en ese instante; si está caído, el mensaje espera en la cola del broker.
 ///     🎓 Si el mensaje viene incompleto se lanza excepción → la política de
