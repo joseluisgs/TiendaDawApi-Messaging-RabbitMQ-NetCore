@@ -84,4 +84,48 @@ public class EnviarEmailRabbitIntegrationTests {
         Assert.That(mensaje!.To, Is.EqualTo("broker@test.com"));
         Assert.That(mensaje.Subject, Is.EqualTo("Desde RabbitMQ"));
     }
+
+    /// <summary>
+    ///     P8 · Medición in vivo del riesgo «duplicados»: el broker entrega
+    ///     <b>al menos una vez</b> y MassTransit deduplicaría por <c>MessageId</c>
+    ///    … pero solo si el consumidor tiene <b>inbox</b> (base de datos
+    ///     relacional), cosa que <c>email</c> no tiene. Se publican DOS veces el
+    ///     mismo mensaje (mismo <c>MessageId</c>) contra el RabbitMQ real y se
+    ///     comprueba que los DOS llegan a la cola del <see cref="EmailBackgroundService" />.
+    /// </summary>
+    [Test]
+    public async Task Publicar_elMismoMensajeDosVeces_ContraElBrokerReal_SeProcesaDosVeces() {
+        Channel<EmailMessage> canal = _provider.GetRequiredService<Channel<EmailMessage>>();
+
+        // Drena lo que haya dejado el test anterior para medir solo lo de esta prueba.
+        while (canal.Reader.TryRead(out _)) {
+            // vacío
+        }
+
+        Guid mismoId = NewId.NextGuid();
+        EnviarEmail email = new("duplicado@test.com", "Duplicado por broker", "<p>dos veces</p>", true);
+
+        using IServiceScope scope = _provider.CreateScope();
+        IPublishEndpoint endpoint = scope.ServiceProvider.GetRequiredService<IPublishEndpoint>();
+        await endpoint.Publish(email, ctx => ctx.MessageId = mismoId);
+        await endpoint.Publish(email, ctx => ctx.MessageId = mismoId);
+
+        int procesados = 0;
+        DateTime limite = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < limite && procesados < 2) {
+            if (canal.Reader.TryRead(out _)) {
+                procesados++;
+            } else {
+                await Task.Delay(50);
+            }
+        }
+
+        while (canal.Reader.TryRead(out _)) {
+            procesados++;
+        }
+
+        Assert.That(procesados, Is.EqualTo(2),
+            "Con el broker REAL el mismo MessageId se procesa dos veces: no hay inbox en email " +
+            "(sin BD relacional no hay dedup) → el usuario recibiría dos emails");
+    }
 }

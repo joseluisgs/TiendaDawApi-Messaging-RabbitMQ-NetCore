@@ -508,14 +508,53 @@ debe poder tratar un duplicado sin romper**:
 | `BorrarArchivoConsumer` | ✅ Sí | El borrado es **idempotente**: borrar dos veces = borrar una |
 | `RegistrarPrecioHistoricoConsumer` | ✅ Sí | Reescribir el mismo punto de precio de la serie es inocuo |
 
-Las tablas `InboxState` / `OutboxState` del outbox (ya creadas en las tres BDs)
-son justo el mecanismo de **deduplicación**: guardan el `MessageId` procesado
-durante una ventana (`DuplicateDetectionWindow`) para que un mensaje repetido no
-se procese dos veces. Está montado y es el siguiente paso natural de clase.
+Las tablas `InboxState` / `OutboxState` existen en `catalog_db` e `identity_db`,
+pero **eso no deduplica nada por sí solo**: el inbox lo usa el servicio
+**consumidor** cuando procesa un mensaje, y los tres consumidores reales no
+tienen base de datos:
+
+| Consumidor | Infraestructura | ¿Inbox posible? |
+| --- | --- | --- |
+| `email` | `Channel` + SMTP (sin BD) | ❌ |
+| `storage` | sistema de ficheros (sin BD) | ❌ |
+| `historical` | Cassandra (MassTransit no tiene inbox para Cassandra) | ❌ |
+
+### 39.11.1. Medición: qué pasa HOY con un duplicado
+
+Dos tests automatizados miden el comportamiento real (no una suposición):
+
+```mermaid
+flowchart LR
+    A["Mismo MessageId<br/>publicado ×2"] --> B{"¿Hay inbox en<br/>el consumidor?"}
+    B -->|"no (caso actual)"| C["❌ 2 procesamientos<br/>2 emails al usuario"]
+    B -->|"sí (hipotético)"| D["✅ 1 procesamiento<br/>dedup por MessageId"]
+    style C fill:#e74c3c,color:#fff
+    style D fill:#27ae60,color:#fff
+```
+
+| Test | Transporte | Resultado |
+| --- | --- | --- |
+| `EnviarEmailDuplicadosTests.Publicar_el_mismoMensajeDosVeces_…` | bus en memoria | **2 procesamientos** |
+| `EnviarEmailRabbitIntegrationTests.Publicar_elMismoMensajeDosVeces_…` | **RabbitMQ real** | **2 procesamientos** |
+
+**Conclusión**: el contrato es **at-least-once sin deduplicación en los
+consumidores**. Un reintento del broker, un requeue o un crash entre «procesado»
+y «confirmado» puede producir **dos emails**. No es un bug de este repo: es el
+comportamiento que sale de no tener inbox donde se consume.
+
+> 🎓 **Qué haría falta para deduplicar** (y por qué no está):
+> 1. **Inbox de MassTransit** → exigiría una base de datos relacional en
+>    `email` (hoy no la tiene) y activar `DuplicateDetectionWindow`.
+> 2. **Dedup por `MessageId` en la aplicación**: guardar los IDs ya vistos en
+>    el `Channel`/en memoria (barato, pero pierde estado al reiniciar).
+> 3. **Aceptar el duplicado**: un email repetido es molesto, no catastrófico —
+>    mientras el resto de consumidores sí sean idempotentes (borrado y precio
+>    de la tabla de arriba). Es la opción elegida (**D11**), documentada para
+>    clase.
 
 > 🎓 **Idempotencia = diseño, no suerte**: fíjate que la tabla de "qué ya vi"
 > es de la misma familia que la de "qué aún no he enviado". Mismo patrón, dos
-> direcciones.
+> direcciones — y solo funciona en el lado que tiene base de datos.
 
 ## 39.12. Operar el sistema
 
