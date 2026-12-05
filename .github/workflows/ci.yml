@@ -65,6 +65,11 @@ jobs:
           name: build-output
           path: .
 
+      # Filtro `~Unit`: verificado que cubre el 100 % de los tests de la
+      # solución — los 35 namespaces de Services/*.Tests son `TiendaApi.Tests.Unit.*`
+      # o `…Integration.*`, y BuildingBlocks.Tests / Gateway.Tests usan
+      # `BuildingBlocks.Tests.Unit.Http` y `TiendaApi.Tests.Unit.Middleware`.
+      # (ClientBlazor.Tests no está en TiendaApi.slnx, así que no corre aquí.)
       - name: Run unit tests (parallel)
         run: dotnet test ${{ env.SOLUTION }} --configuration Release --no-build --filter "FullyQualifiedName~Unit" --verbosity minimal --collect:"XPlat Code Coverage" --results-directory ./TestResults
 
@@ -96,17 +101,14 @@ jobs:
     name: Test (Integration)
     needs: build
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-
-    services:
-      mongo:
-        image: mongo:7.0
-        ports:
-          - 27017:27017
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
+    # Corre en cada push a develop/main y en ejecución manual. Los tests de
+    # integración usan TESTCONTAINERS (PostgreSQL, MongoDB, Cassandra y un
+    # contenedor RabbitMQ real): Docker viene en el runner, así que no hace
+    # falta declarar servicios aquí. El workflow copiado traía `mongo` y
+    # `redis`: el primero también lo monta Testcontainers y el segundo los
+    # tests NUNCA lo usan (en desarrollo CacheConfig usa MemoryCache; Redis
+    # solo aparece en docker-compose.prod.yml, no en los tests).
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'))
 
     steps:
       - name: Checkout code
@@ -133,6 +135,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      # Gate de estructura de la documentación (scripts/scan-pre-indice.mjs):
+      # H1 → `## Índice` sin nada en medio (regla de la serie), enlaces entre
+      # guías y anclas internas resolubles. Node viene preinstalado en el runner.
+      - name: Validate doc structure (scan-pre-indice)
+        run: node scripts/scan-pre-indice.mjs
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -161,7 +169,7 @@ jobs:
 
   summary:
     name: Summary
-    needs: [build, test, validate-docs]
+    needs: [build, test, test-integration, validate-docs]
     runs-on: ubuntu-latest
     if: always()
 
@@ -174,9 +182,10 @@ jobs:
           echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
           echo "| Build | ${{ needs.build.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Test (Unit + Coverage) | ${{ needs.test.result }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Docs (HTML) | ${{ needs.validate-docs.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Test (Integration · Testcontainers) | ${{ needs.test-integration.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Docs (estructura + HTML) | ${{ needs.validate-docs.result }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          if [[ "${{ needs.build.result }}" == "success" ]] && [[ "${{ needs.test.result }}" == "success" ]]; then
+          if [[ "${{ needs.build.result }}" == "success" ]] && [[ "${{ needs.test.result }}" == "success" ]] && [[ "${{ needs.validate-docs.result }}" == "success" ]]; then
             echo "✅ All checks passed!" >> $GITHUB_STEP_SUMMARY
           else
             echo "❌ Some checks failed. Please review the errors above." >> $GITHUB_STEP_SUMMARY
