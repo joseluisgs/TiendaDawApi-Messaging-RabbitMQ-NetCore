@@ -14,6 +14,10 @@
         <PackageReference Include="HotChocolate.AspNetCore"/>
         <PackageReference Include="HotChocolate.AspNetCore.Authorization"/>
         <PackageReference Include="HotChocolate.Data"/>
+        <!-- Fase B · B1: GraphQL deja de ser un BFF sin BD y proyecta los
+             datos de catalog en su propia PostgreSQL (graphql_db). -->
+        <PackageReference Include="Microsoft.EntityFrameworkCore"/>
+        <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>
         <PackageReference Include="Refit"/>
         <PackageReference Include="Refit.HttpClientFactory"/>
         <PackageReference Include="Serilog.AspNetCore"/>

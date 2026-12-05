@@ -13,6 +13,7 @@ using TiendaApi.Api.Repositories.Productos;
 using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Productos;
 
+using TiendaApi.Api.Projections;
 namespace TiendaApi.Api.MediatR.Productos.Commands;
 
 /// <summary>
@@ -61,6 +62,7 @@ public class DeleteProductoCommandHandler(
 
         // 🎓 Orden correcto: PRIMERO replicar (Publish → sync a MongoDB), DESPUÉS invalidar.
         await mediator.Publish(new ProductoEliminadoNotification(request.Id), cancellationToken);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(producto, isDeleted: true), cancellationToken);
 
         await cacheService.RemoveAsync($"productos:{request.Id}");
         await cacheService.RemoveAsync($"productos:categoria:{categoriaId}");

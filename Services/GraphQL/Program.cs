@@ -5,6 +5,7 @@ using Serilog.Events;
 using Serilog.Extensions.Hosting;
 using Serilog.Sinks.SystemConsole.Themes;
 using TiendaApi.Api.Infrastructures;
+using TiendaApi.Api.Projections;
 
 // ?? Salida por pantalla igual que el monolito (patrón SerilogConfig): consola
 // con template legible y filtros para que el mensaje del servicio no se pierda
@@ -51,6 +52,11 @@ try {
     builder.Services.AddSwagger();
 
     WebApplication app = builder.Build();
+
+    // Fase B · B1 — BD de proyecciones (graphql_db): se crea si falta y, si está
+    // vacía, se importa una instantánea de catalog una sola vez para que las
+    // queries respondan igual que siempre desde el primer arranque.
+    await app.InitializeProyeccionAsync(app.Environment.IsDevelopment());
 
     // Swagger solo en desarrollo (el servicio es privado: solo detrás del gateway).
     if (app.Environment.IsDevelopment()) {

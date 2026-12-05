@@ -28,6 +28,14 @@ public class TransactionBehavior<TRequest, TResponse>(CatalogDbContext dbContext
 
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
         TResponse respuesta = await next();
+
+        // P6-B1: persiste lo que cualquier punto de publicación haya dejado en el
+        // change tracker. El outbox SOLO se escribe con `SaveChanges`, de modo
+        // que una publicación hecha después del último SaveChanges del handler
+        // se perdería en silencio (la fila nunca llega a OutboxMessage). Se guarda
+        // DENTRO de la transacción: el commit sigue siendo todo-o-nada.
+        await dbContext.SaveChangesAsync(cancellationToken);
+
         await transaction.CommitAsync(cancellationToken);
         return respuesta;
     }

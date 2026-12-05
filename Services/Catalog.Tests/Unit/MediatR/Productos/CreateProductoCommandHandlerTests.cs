@@ -47,7 +47,7 @@ public class CreateProductoCommandHandlerTests {
         _validador.Setup(v => v.ValidateAsync(It.IsAny<ProductoRequestDto>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ValidationResult());
 
-        _handler = new CreateProductoCommandHandler(
+        _handler = new CreateProductoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object,
             _productos.Object, _categorias.Object, _validador.Object,
             _mediator.Object, _cache.Object, _outputCache.Object);
     }

@@ -6,6 +6,7 @@ using TiendaApi.Api.Dtos.Categorias;
 using TiendaApi.Api.Dtos.Common;
 using TiendaApi.Api.Dtos.Pedidos;
 using TiendaApi.Api.Dtos.Productos;
+using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Catalog;
 using TiendaApi.Api.Services.Orders;
 // ⚠️ Refit y HotChocolate traen atributos homónimos (Authorize, Query): aquí
@@ -29,90 +30,86 @@ public class TiendaQuery {
     // ── productos ──────────────────────────────────────────────────────
 
     /// <summary>Obtiene todos los productos (primera página del listado público).</summary>
-    /// <param name="catalogApi">Cliente Refit de catalog.</param>
+    /// <param name="proyeccion">Repositorio de la proyección local (Fase B).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Lista de productos (DTOs).</returns>
     public async Task<IReadOnlyList<ProductoDto>> GetProductos(
-        [Service] ICatalogApi catalogApi,
+        [Service] IProyeccionRepository proyeccion,
         CancellationToken ct = default) {
-        PagedResult<ProductoDto> pagina = await catalogApi.GetProductosAsync(0, 100);
+        PagedResult<ProductoDto> pagina = await proyeccion.GetProductosAsync(0, 100, ct);
         return (pagina.Items ?? []).ToList();
     }
 
-    /// <summary>Obtiene un producto por ID (null si catalog responde 404).</summary>
+    /// <summary>Obtiene un producto por ID (null si no existe en la proyección).</summary>
     /// <param name="id">ID del producto.</param>
-    /// <param name="catalogApi">Cliente Refit de catalog.</param>
+    /// <param name="proyeccion">Repositorio de la proyección local (Fase B).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Producto encontrado (DTO) o null.</returns>
     public async Task<ProductoDto?> GetProducto(
         long id,
-        [Service] ICatalogApi catalogApi,
+        [Service] IProyeccionRepository proyeccion,
         CancellationToken ct = default) {
-        try {
-            return await catalogApi.GetProductoAsync(id);
-        } catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound) {
-            // GraphQL devuelve null (no error) cuando el recurso no existe.
-            return null;
-        }
+        // Fase B: la proyección ya no devuelve 404 — el recurso inexistente o
+        // borrado lógicamente no está en la copia local, así que es null.
+        return await proyeccion.GetProductoAsync(id, ct);
     }
 
     /// <summary>Obtiene productos paginados.</summary>
     /// <param name="page">Número de página (base 1, contrato GraphQL).</param>
     /// <param name="size">Elementos por página.</param>
-    /// <param name="catalogApi">Cliente Refit de catalog.</param>
+    /// <param name="proyeccion">Repositorio de la proyección local (Fase B).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Resultado paginado de productos.</returns>
     public async Task<PagedResult<ProductoDto>> GetProductosPaged(
-        [Service] ICatalogApi catalogApi,
+        [Service] IProyeccionRepository proyeccion,
         int page = 1,
         int size = 10,
         CancellationToken ct = default) {
-        // GraphQL expone paginación base 1; la API REST trabaja con base 0.
-        PagedResult<ProductoDto> pagina = await catalogApi.GetProductosAsync(Math.Max(page - 1, 0), size);
+        // GraphQL expone paginación base 1; la proyección trabaja con base 0
+        // (mismo criterio que la API REST que sustituye).
+        PagedResult<ProductoDto> pagina =
+            await proyeccion.GetProductosAsync(Math.Max(page - 1, 0), size, ct);
         return pagina with { Page = page };
     }
 
     // ── categorías ─────────────────────────────────────────────────────
 
     /// <summary>Obtiene todas las categorías.</summary>
-    /// <param name="catalogApi">Cliente Refit de catalog.</param>
+    /// <param name="proyeccion">Repositorio de la proyección local (Fase B).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Lista de categorías (DTOs).</returns>
     public async Task<IReadOnlyList<CategoriaDto>> GetCategorias(
-        [Service] ICatalogApi catalogApi,
+        [Service] IProyeccionRepository proyeccion,
         CancellationToken ct = default) {
-        PagedResult<CategoriaDto> pagina = await catalogApi.GetCategoriasAsync(0, 100);
+        PagedResult<CategoriaDto> pagina = await proyeccion.GetCategoriasAsync(0, 100, ct);
         return (pagina.Items ?? []).ToList();
     }
 
-    /// <summary>Obtiene una categoría por ID (null si catalog responde 404).</summary>
+    /// <summary>Obtiene una categoría por ID (null si no existe en la proyección).</summary>
     /// <param name="id">ID de la categoría.</param>
-    /// <param name="catalogApi">Cliente Refit de catalog.</param>
+    /// <param name="proyeccion">Repositorio de la proyección local (Fase B).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Categoría encontrada (DTO) o null.</returns>
     public async Task<CategoriaDto?> GetCategoria(
         long id,
-        [Service] ICatalogApi catalogApi,
+        [Service] IProyeccionRepository proyeccion,
         CancellationToken ct = default) {
-        try {
-            return await catalogApi.GetCategoriaAsync(id);
-        } catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound) {
-            return null;
-        }
+        return await proyeccion.GetCategoriaAsync(id, ct);
     }
 
     /// <summary>Obtiene categorías paginadas.</summary>
     /// <param name="page">Número de página (base 1, contrato GraphQL).</param>
     /// <param name="size">Elementos por página.</param>
-    /// <param name="catalogApi">Cliente Refit de catalog.</param>
+    /// <param name="proyeccion">Repositorio de la proyección local (Fase B).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Resultado paginado de categorías.</returns>
     public async Task<PagedResult<CategoriaDto>> GetCategoriasPaged(
-        [Service] ICatalogApi catalogApi,
+        [Service] IProyeccionRepository proyeccion,
         int page = 1,
         int size = 10,
         CancellationToken ct = default) {
-        PagedResult<CategoriaDto> pagina = await catalogApi.GetCategoriasAsync(Math.Max(page - 1, 0), size);
+        PagedResult<CategoriaDto> pagina =
+            await proyeccion.GetCategoriasAsync(Math.Max(page - 1, 0), size, ct);
         return pagina with { Page = page };
     }
 

@@ -10,6 +10,9 @@ using TiendaApi.Api.Mappers;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Categorias;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
+using ValidationResult = FluentValidation.Results.ValidationResult;
 namespace TiendaApi.Api.MediatR.Categorias.Commands;
 
 /// <summary>
@@ -22,6 +25,7 @@ public record CreateCategoriaCommand(CategoriaRequestDto Dto)
 ///     Handler del comando CreateCategoriaCommand.
 /// </summary>
 public class CreateCategoriaCommandHandler(
+    IPublishEndpoint publishEndpoint,
     ICategoriaRepository repository,
     IValidator<CategoriaRequestDto> validator,
     IOutputCacheStore outputCacheStore)
@@ -43,6 +47,7 @@ public class CreateCategoriaCommandHandler(
 
         Categoria saved = await repository.SaveAsync(request.Dto.ToEntity());
         CategoriaDto dto = saved.ToDto();
+        await publishEndpoint.Publish(CatalogoProyeccion.De(saved), cancellationToken);
 
         await outputCacheStore.EvictByTagAsync("categorias", cancellationToken);
 
