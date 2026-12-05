@@ -1,13 +1,12 @@
-using System.Net;
 using CSharpFunctionalExtensions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
-using Refit;
 using TiendaApi.Api.Dtos.Common;
 using TiendaApi.Api.Dtos.Estadisticas;
 using TiendaApi.Api.Errors;
-using TiendaApi.Api.Services.Catalog;
+using TiendaApi.Api.Models;
+using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Estadisticas;
 using TiendaApi.Api.Services.Historial;
 using TiendaApi.Api.Services.Identity;
@@ -16,49 +15,48 @@ using TiendaApi.Api.Services.Orders;
 namespace TiendaApi.Tests.Unit.Services.Estadisticas;
 
 /// <summary>
-///     Tests del servicio de estadísticas con los clients Refit mockeados.
+///     Tests del servicio de estadísticas con los datos mockeados.
 ///     🎓 en el monolito el servicio leía repositorios con
-///     los modelos de dominio ya construidos; aquí llegan <i>snapshots</i> por JSON
-///     y hay que convertirlos. Los errores de mapeo son SILENCIOSOS (el cálculo
-///     devuelve ceros en vez de fallar), así que se cubren explícitamente.
+///     los modelos de dominio ya construidos; en la variante Refit llegaban
+///     <i>snapshots</i> por JSON y había que convertirlos. Desde la Fase B (B3)
+///     el CATÁLOGO vuelve a venir como modelos de dominio, pero desde el
+///     repositorio de la proyección local (mockeado aquí); pedidos y usuarios
+///     siguen llegando como snapshots por Refit. Los errores de mapeo son
+///     SILENCIOSOS (el cálculo devuelve ceros en vez de fallar), así que se
+///     cubren explícitamente.
 /// </summary>
 public class EstadisticasServiceTests {
-    private Mock<ICatalogApi> _catalog = null!;
-
     private Mock<IHistorialApi> _historial = null!;
 
     // Se recrean en [SetUp]: cada test parte de mocks limpios (NUnit reutiliza
     // la instancia del fixture).
     private Mock<IOrdersApi> _orders = null!;
+    private Mock<IProyeccionRepository> _proyeccion = null!;
     private EstadisticasService _service = null!;
     private Mock<IUsersApi> _users = null!;
 
     [SetUp]
     public void SetUp() {
         _orders = new Mock<IOrdersApi>();
-        _catalog = new Mock<ICatalogApi>();
         _users = new Mock<IUsersApi>();
         _historial = new Mock<IHistorialApi>();
+        _proyeccion = new Mock<IProyeccionRepository>();
 
         _service = new EstadisticasService(
-            _orders.Object, _catalog.Object, _users.Object, _historial.Object,
+            _orders.Object, _users.Object, _historial.Object, _proyeccion.Object,
             NullLogger<EstadisticasService>.Instance);
 
-        // Catálogos por defecto: página 0 con TODO y página 1 vacía — así el
-        // bucle de paginación corta bien y además se comprueba.
-        List<ProductoSnapshot> productos = Productos();
-        List<CategoriaSnapshot> categorias = Categorias();
-        List<ProveedorSnapshot> proveedores = Proveedores();
-        List<UsuarioSnapshot> usuarios = Usuarios();
+        // Catálogos por defecto desde la proyección: las tres listas activas.
+        _proyeccion.Setup(p => p.GetCatalogosAsync())
+            .ReturnsAsync(new CatalogoProyecciones(Productos(), Categorias(), Proveedores()));
+        _proyeccion.Setup(p => p.CountProductosBorradosAsync())
+            .ReturnsAsync(0);
+        _proyeccion.Setup(p => p.ExisteProductoAsync(It.IsAny<long>()))
+            .ReturnsAsync(true);
 
-        _catalog.Setup(c => c.GetProductosAsync(It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync((int p, int s) => Pagina(productos, p));
-        _catalog.Setup(c => c.GetProductosBorradosAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<bool>()))
-            .ReturnsAsync(new PagedResult<ProductoSnapshot> { Items = [], TotalCount = 0 });
-        _catalog.Setup(c => c.GetCategoriasAsync(It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync((int p, int s) => Pagina(categorias, p));
-        _catalog.Setup(c => c.GetProveedoresAsync(It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync((int p, int s) => Pagina(proveedores, p));
+        // Usuarios por Refit: página 0 con TODO y página 1 vacía — así el
+        // bucle de paginación corta bien y además se comprueba.
+        List<UsuarioSnapshot> usuarios = Usuarios();
         _users.Setup(u => u.GetUsuariosAsync(It.IsAny<int>(), It.IsAny<int>()))
             .ReturnsAsync((int p, int s) => Pagina(usuarios, p));
         _orders.Setup(o => o.GetPedidosAsync()).ReturnsAsync(Pedidos());
@@ -74,30 +72,35 @@ public class EstadisticasServiceTests {
         };
     }
 
-    private static List<ProductoSnapshot> Productos() {
+    private static List<Producto> Productos() {
         return [
-            new ProductoSnapshot(1, "Laptop Dell XPS 15", 1299.99m, 10, new CategoriaRef(1),
-                new ProveedorRef("Distribuc01"),
-                DateTime.UtcNow),
-            new ProductoSnapshot(2, "Camiseta Nike", 29.99m, 50, new CategoriaRef(2), new ProveedorRef("Distribuc01"),
-                DateTime.UtcNow),
-            new ProductoSnapshot(3, "Clean Code", 42.99m, 25, new CategoriaRef(3), new ProveedorRef("Editorial01"),
-                DateTime.UtcNow)
+            new Producto {
+                Id = 1, Nombre = "Laptop Dell XPS 15", Precio = 1299.99m, Stock = 10,
+                CategoriaId = 1, ProveedorId = "Distribuc01", CreatedAt = DateTime.UtcNow
+            },
+            new Producto {
+                Id = 2, Nombre = "Camiseta Nike", Precio = 29.99m, Stock = 50,
+                CategoriaId = 2, ProveedorId = "Distribuc01", CreatedAt = DateTime.UtcNow
+            },
+            new Producto {
+                Id = 3, Nombre = "Clean Code", Precio = 42.99m, Stock = 25,
+                CategoriaId = 3, ProveedorId = "Editorial01", CreatedAt = DateTime.UtcNow
+            }
         ];
     }
 
-    private static List<CategoriaSnapshot> Categorias() {
+    private static List<Categoria> Categorias() {
         return [
-            new CategoriaSnapshot(1, "Electrónica"),
-            new CategoriaSnapshot(2, "Ropa"),
-            new CategoriaSnapshot(3, "Libros")
+            new Categoria { Id = 1, Nombre = "Electrónica" },
+            new Categoria { Id = 2, Nombre = "Ropa" },
+            new Categoria { Id = 3, Nombre = "Libros" }
         ];
     }
 
-    private static List<ProveedorSnapshot> Proveedores() {
+    private static List<Proveedor> Proveedores() {
         return [
-            new ProveedorSnapshot("Distribuc01", "Distribuciones DAW"),
-            new ProveedorSnapshot("Editorial01", "Editorial Código Limpio")
+            new Proveedor { Codigo = "Distribuc01", Nombre = "Distribuciones DAW" },
+            new Proveedor { Codigo = "Editorial01", Nombre = "Editorial Código Limpio" }
         ];
     }
 
@@ -204,23 +207,29 @@ public class EstadisticasServiceTests {
 
     [Test]
     public async Task Precios_ProductoInexistente_Devuelve404() {
-        // catalog responde 404 al pedir el producto → el dueño manda.
-        _catalog.Setup(c => c.GetProductosAsync(It.IsAny<int>(), It.IsAny<int>()))
-            .ThrowsAsync(await ApiExceptionCon(HttpStatusCode.NotFound));
+        // La proyección es el espejo del dueño: si el producto no está (o está
+        // borrado lógicamente), no aparece → 404, igual que antes lo decía el
+        // listado público de catalog y FindByIdAsync en el monolito.
+        _proyeccion.Setup(p => p.ExisteProductoAsync(999999)).ReturnsAsync(false);
 
         Result<PreciosEstadisticasDto, DomainError> result = await _service.PreciosAsync(999999, null, null);
 
         result.IsFailure.Should().BeTrue();
         result.Error.Should().BeOfType<NotFoundError>(
-            "el 404 lo decide catalog, igual que FindByIdAsync en el monolito");
+            "el 404 lo decide el espejo del dueño, igual que FindByIdAsync en el monolito");
     }
 
-    /// <summary>Excepción Refit con el status indicado.</summary>
-    private static async Task<ApiException> ApiExceptionCon(HttpStatusCode status) {
-        return await ApiException.Create(
-            new HttpRequestMessage(HttpMethod.Get, "http://test"),
-            HttpMethod.Get,
-            new HttpResponseMessage(status),
-            new RefitSettings());
+    [Test]
+    public async Task Resumen_ProductosBorrados_SumanEnElTotalSinEntrarEnLosActivos() {
+        // Antes el contador de borrados venía del TotalCount del listado
+        // filtrado de catalog; ahora conviven en la copia marcados con IsDeleted.
+        _proyeccion.Setup(p => p.CountProductosBorradosAsync()).ReturnsAsync(4);
+
+        Result<ResumenEstadisticasDto, DomainError> result = await _service.ResumenAsync(null, null);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Productos.Total.Should().Be(7, "3 activos de la proyección + 4 borrados");
+        result.Value.Productos.Activos.Should().Be(3);
+        result.Value.Productos.Borrados.Should().Be(4);
     }
 }

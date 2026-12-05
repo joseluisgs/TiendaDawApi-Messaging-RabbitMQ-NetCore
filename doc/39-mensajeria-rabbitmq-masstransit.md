@@ -142,6 +142,13 @@ ningún ciclo nuevo.
 | `BorrarArchivo` | catalog | storage | El mensaje espera; el borrado es **idempotente** |
 | `RegistrarPrecioHistorico` | catalog | historical | El mensaje espera; no bloquea el precio |
 
+> **Fase B** (§39.13): la familia `Proyectar*` añade los contratos de
+> *event-carried state transfer* (`Proyectar{Producto,Categoria,Proveedor}` y
+> `ProyectarPedido`) — publica catalog u orders y consumen graphql y
+> statistics, **una cola por servicio** sobre el mismo exchange. El esquema de
+> arriba no los dibuja para no ensuciar el mapa de los avisos, pero la regla
+> es la misma: el emisor publica sin esperar.
+
 **Qué NO va por el bus** (y por qué): todo lo que es *pedir* — existencia de
 usuario, descuento atómico de stock, serie de precios leída en una vista—
 sigue en REST con Refit, porque **ahí la respuesta importa**. El bus es para
@@ -702,6 +709,111 @@ un pedido quedaba `IsDeleted = true` en orders y `false` en la proyección.
 | Concurrencia del consumer | `ConcurrentMessageLimit = 1` (añadido en B2) | `ConcurrentMessageLimit = 1` |
 | Orden en la copia | `OrderBy(Nombre)` (como el REST) | `OrderByDescending(CreatedAt)` (como el REST) |
 | Clave | `long` espejo (`ValueGeneratedNever`) | `string` (ObjectId de Mongo) |
+
+### 39.13.3. B3: statistics proyecta su catálogo
+
+`statistics` era, con `backup`, uno de los agregadores **sin base de datos** (R5):
+en **cada** vista recorría por Refit los tres listados paginados de catalog
+(productos, categorías y proveedores, páginas de 100), pedía aparte el contador
+de borrados y volvía a recorrer el listado para saber si un producto existía.
+B3 le da su propia copia — `statistics_db` — y esas cuatro lecturas pasan a ser
+consultas locales:
+
+```mermaid
+flowchart LR
+    subgraph cat["catalog · dueño del dato"]
+        CMD["commands + outbox<br/>(11 publicaciones)"]
+    end
+
+    CMD --> B["RabbitMQ<br/>exchange fanout"]
+
+    subgraph gl["graphql"]
+        Q1["cola<br/>catalogo-proyeccion"]
+        C1["Catalogo<br/>ProyeccionConsumer"]
+        DB1[("graphql_db<br/>(sirve TODO<br/>en sus queries)")]
+        Q1 --> C1 --> DB1
+    end
+
+    subgraph st["statistics"]
+        Q2["cola<br/>estadisticas-proyeccion"]
+        C2["Estadisticas<br/>ProyeccionConsumer"]
+        DB2[("statistics_db<br/>(solo los campos<br/>que calcula)")]
+        Q2 --> C2 --> DB2
+    end
+
+    B -->|"copia 1"| Q1
+    B -->|"copia 2"| Q2
+
+    style B fill:#e67e22,color:#fff
+    style DB1 fill:#27ae60,color:#fff
+    style DB2 fill:#27ae60,color:#fff
+```
+
+**Un evento, dos colas.** El exchange es un *fanout*: entrega **una copia del
+mensaje a cada cola binding**. Por eso graphql y statistics reciben el mismo
+`ProyectarProducto` sin estorbarse. 🎓 Ojo con el nombre de la cola: por
+convención kebab-case, la cola toma el nombre de la clase del consumidor
+(`EstadisticasProyeccionConsumer` → `estadisticas-proyeccion`). Si ambos
+servicios registraran una clase **con el mismo nombre**, compartirían cola y
+**competirían**: cada proyección recibiría a medias los eventos. Cola distinta
+= espejo independiente.
+
+| Pieza | Dónde vive | Qué hace |
+| --- | --- | --- |
+| `EstadisticasProyeccionConsumer` | statistics · bus | `upsert` por clave de los 3 tipos de evento en `statistics_db` |
+| `ProyeccionDbContext` | statistics · `Data/` | Tablas `productos/categorias/proveedores_proyeccion` (claves espejo) |
+| `ProyeccionInitializerExtensions` | statistics · arranque | `EnsureCreated` + instantánea por REST si la copia está vacía |
+| `ProveedoresInternalController` | catalog · `GET /internal/proveedores` | Snapshot sin JWT para el backfill (R7, ver el hallazgo abajo) |
+| `IProyeccionRepository` / `ProyeccionRepository` | statistics · lectura | Devuelve **modelos de dominio** (el `EstadisticasCalculator` no cambia) |
+
+**Cada servicio proyecta LO QUE CONSULTA.** GraphQL *sirve* los campos en sus
+queries, así que su copia de productos es completa (nombre, descripción,
+imagen…). Statistics solo **cruza** números: precio, stock, categoría,
+proveedor, borrado y fechas. La misma cola de eventos llena dos tablas con
+formas distintas — el contrato es uno, el espejo de cada servicio refleja lo
+que ese servicio lee.
+
+**El backfill, la lección de B2 otra vez.** En el arranque local catalog siembra
+sus datos de serie (5º en el orden) y `statistics` arranca después (8º): los
+mensajes de la siembra se publican con la cola de statistics **aún inexistente**
+→ RabbitMQ los descarta. Así que la copia se rellena **tirando** (pull) de una
+instantánea por REST —incluidos los **borrados**, que el listado público no
+devuelve y que antes se pedían solo por su contador— y a partir de ahí solo
+llegan eventos. Importar activos y borrados por separado con una guarda de ids
+evita el choque si un producto se borra justo entre las dos pasadas.
+
+**Y un tercer hallazgo, esta vez de autorización.** Productos y categorías se
+importaron bien (son endpoints públicos), pero los proveedores llegaron con
+`401`: `ProveedoresController` es el **único de los tres con
+`[Authorize(Roles = ADMIN)]` a nivel de controlador — los proveedores son datos
+de gestión. En el arranque no hay petición entrante de la que reenviar el JWT,
+así que la copia de statistics quedaba **sin los proveedores de la semilla**
+(solo los que traían los eventos en vivo). Medido, no supuesto:
+
+```mermaid
+sequenceDiagram
+    participant S as statistics (arranque)
+    participant C as catalog
+
+    S->>C: GET /api/v1/proveedores (sin JWT)
+    C-->>S: 401 Unauthorized
+    Note over S: la instantánea se corta:<br/>la copia queda incompleta
+    S->>C: GET /internal/proveedores (R7, red interna)
+    C-->>S: 200 con el listado completo
+    Note over S: ✅ mismos datos que antes<br/>daba el listado público
+```
+
+> 🎓 **Regla**: una instantánea no puede depender de tener un JWT — en el
+> arranque no existe el contexto de una petición. Lo que hace falta es una
+> **ruta interna** (`/internal/*`, R7): sin token, sin ruta en el gateway, solo
+> accesible por la red interna. Es el mismo patrón que la ruta de pedidos que
+> añadió orders en B2.
+
+**Qué NO cambia:** el `EstadisticasCalculator` ni una línea — el repositorio
+convierte cada fila en los **mismos modelos de dominio** que devolvía el mapeo
+de snapshots, así que los números de las 9 vistas salen idénticos. Siguen por
+Refit los **pedidos** (orders), los **usuarios** (identity: aún no publica
+eventos) y el **histórico de precios** (historical): cada uno será su slice.
 
 ---
 

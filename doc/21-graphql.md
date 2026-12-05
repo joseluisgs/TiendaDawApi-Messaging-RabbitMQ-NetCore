@@ -11,7 +11,9 @@
 > así que se documentan una sola vez. Aquí solo se conservan los documentos
 > específicos de esta arquitectura (ver [35 · Arquitectura](35-arquitectura-microservicios.md)).
 
-> **En la arquitectura de microservicios:** GraphQL es ahora un **microservicio
-> BFF sin BD** (`Services/GraphQL`) que consume por Refit a los dueños. El
-> esquema (queries, mutations, suscripciones) es **idéntico** al aquí
-> documentado. Ver [35 §35.3](35-arquitectura-microservicios.md).
+> **En la arquitectura de microservicios:** GraphQL es un **microservicio BFF**
+> (`Services/GraphQL`) que desde la Fase B (B1/B2) lee sus **proyecciones**
+> (`graphql_db`) y muta a los dueños por Refit. El esquema (queries, mutations,
+> suscripciones) es **idéntico** al aquí documentado. Ver
+> [35 §35.3](35-arquitectura-microservicios.md) y
+> [39 §39.13](39-mensajeria-rabbitmq-masstransit.md).

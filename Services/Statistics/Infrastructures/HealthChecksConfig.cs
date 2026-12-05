@@ -6,10 +6,13 @@ namespace TiendaApi.Api.Infrastructures;
 
 /// <summary>
 ///     Configuración de Health Checks de <b>statistics</b>.
-///     🎓 Statistics no tiene base de datos: agrega al vuelo lo que pide por Refit.
-///     Solo se expone el health del propio proceso (los servicios de los que depende
-///     se sondean en SU /health, no aquí — sondearlos desde aquí acoplaría el
-///     despliegue de statistics al de todos los demás).
+///     🎓 Statistics sondea SOLO su propio proceso: las dependencias de las que
+///     sigue siendo cliente (identity, orders e historical por Refit) se
+///     sondean en SU /health, no aquí — sondearlas desde aquí acoplaría el
+///     despliegue de statistics al de todos los demás. La proyección local
+///     (statistics_db, Fase B · B3) tampoco se sondea: es una copia de lectura
+///     y, si está degradada, el servicio sigue respondiendo (vacío) en vez de
+///     caer.
 /// </summary>
 public static class HealthChecksConfig {
     /// <summary>

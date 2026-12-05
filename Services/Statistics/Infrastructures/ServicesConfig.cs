@@ -1,6 +1,11 @@
 using BuildingBlocks.Http;
+using BuildingBlocks.Messaging;
+using MassTransit;
+using Microsoft.EntityFrameworkCore;
 using Refit;
 using Serilog;
+using TiendaApi.Api.Data;
+using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Catalog;
 using TiendaApi.Api.Services.Estadisticas;
 using TiendaApi.Api.Services.Historial;
@@ -11,9 +16,12 @@ namespace TiendaApi.Api.Infrastructures;
 
 /// <summary>
 ///     Registra los servicios de <b>statistics</b> y sus conexiones con otros microservicios.
-///     🎓 Statistics no tiene BD (R5): TODOS los datos se piden por Refit. Las
-///     lecturas de catálogo se hacen con <c>Task.WhenAll</c> porque son independientes
-///     entre sí (mismo criterio que el monolito, que lanzaba varias consultas en paralelo).
+///     🎓 Historia de statistics en la serie: nació SIN base de datos (R5) y
+///     TODO lo preguntaba por Refit. La Fase B (B3) le añade <c>statistics_db</c>
+///     solo para sus COPIAS de lectura de catalog (productos, categorías y
+///     proveedores): pedidos, usuarios e histórico siguen por Refit hasta su
+///     slice correspondiente. Las lecturas que quedan en Refit se hacen con
+///     <c>Task.WhenAll</c> porque son independientes entre sí.
 /// </summary>
 public static class ServicesConfig {
     /// <summary>
@@ -56,6 +64,25 @@ public static class ServicesConfig {
                 new Uri(configuration["Services:Historical"] ?? "http://localhost:5103"))
             .AddHttpMessageHandler<AuthorizationForwardingHandler>()
             .AddTiendaResilience();
+
+        // ── Fase B · B3: la proyección local ───────────────────────────────
+        // 🎓 Statistics pasa de "agregar al vuelo por Refit" a leer sus propias
+        // copias de catalog (productos, categorías y proveedores): la BD es
+        // statistics_db en el mismo PostgreSQL y la crea el propio servicio con
+        // EnsureCreated (patrón del repo). El ICatalogApi de arriba sigue vivo:
+        // es el cliente que usa el backfill para importar la instantánea.
+        string connectionString = configuration.GetConnectionString("DefaultConnection")
+            ?? "Host=localhost;Database=statistics_db;Username=admin;Password=admin123";
+        services.AddDbContext<ProyeccionDbContext>(options => options.UseNpgsql(connectionString));
+        services.AddScoped<IProyeccionRepository, ProyeccionRepository>();
+
+        // 🎓 Consumidor del bus: recibe los MISMOS eventos de catalog que
+        // graphql, pero en SU cola (estadisticas-proyeccion): el exchange es un
+        // fanout y cada servicio tiene la suya. ConcurrentMessageLimit = 1
+        // porque una proyección es un espejo y necesita el ORDEN del emisor
+        // (el porqué, medido en B2: ver doc/39 §39.13.2).
+        services.AddTiendaMessaging(configuration,
+            cfg => cfg.AddConsumer<EstadisticasProyeccionConsumer>(c => c.ConcurrentMessageLimit = 1));
 
         // Fachada interna (dominio de este servicio).
         services.AddScoped<IEstadisticasService,
