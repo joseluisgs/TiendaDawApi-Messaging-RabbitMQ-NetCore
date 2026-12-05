@@ -186,15 +186,21 @@ sequenceDiagram
     participant L as Log
 
     Note over O,P: Escritura con la conexión NUNCA establecida
-    O->>P: POST /internal/emails (o stock/decremento)
+    O->>P: POST /internal/.../stock/decremento (o GET /internal/users/{id})
     P--xO: ConnectionRefused (el socket se rechazó ANTES de enviar)
     Note over O: La petición NUNCA salió: reintentar es SEGURO
     O->>P: reintento 1 (0,25 s después)
     P--xO: ConnectionRefused
     O->>P: reintento 2 (0,5 s después)
     P--xO: ConnectionRefused
-    O->>L: Log.Warning + el handler best-effort lo traga
+    O->>L: Log.Error + el pedido NO se crea (fail-closed)
 ```
+
+> 🎓 Estos son **los avisos que siguen por REST**. Los de email, borrado de
+> imagen y precio histórico ya **no** pasan por aquí: se publican en el bus, que
+> no tiene este problema porque no escribe en el receptor (ver
+> [39](39-mensajeria-rabbitmq-masstransit.md)) — el "reintento" lo asume la
+> cola y no puede duplicar una escritura ajena.
 
 Y el caso contrario, **por qué NO se reintenta un timeout en escritura**:
 
@@ -204,10 +210,10 @@ sequenceDiagram
     participant P as catalog
 
     Note over O,P: Escritura AMBIGUA
-    O->>P: POST /internal/emails
+    O->>P: POST /internal/.../stock/decremento
     Note over P: El servidor RECIBIÓ el request<br/>y empezó a procesarlo…
     P--xO: (la respuesta tarda > 5 s → timeout)
-    Note over O: ¿Se encoló el email o no?<br/>Reintentar = riesgo de DUPLICAR.<br/>Decisión: NO reintentar.
+    Note over O: ¿Se descontó el stock o no?<br/>Reintentar = riesgo de DUPLICAR.<br/>Decisión: NO reintentar.
 ```
 
 ## 37.8. Medición real
@@ -225,7 +231,13 @@ Y el smoke de caída de `email` al crear un pedido:
 | Momento | Resultado |
 | --- | --- |
 | **Antes** | `500` con el pedido **ya guardado** y el stock **ya descontado** (incoherencia) |
-| **Ahora** | **`201` en 4,4 s**: los dos handlers de email atrapan la caída con `Log.Warning` (mejor esfuerzo) y el pedido sale correctamente |
+| **Ahora** | **`201`**: los dos avisos se publican en el **outbox** dentro de la misma transacción — el pedido sale y los emails llegan en cuanto `email` esté disponible (si está caído, **esperan en la cola**) |
+
+> 🎓 El `try/catch` + `Log.Warning` que aparecía en los handlers **ya no hace
+> falta para no perder el aviso**: esa responsabilidad la asume el outbox. La
+> resiliencia de este documento sigue vigente para lo **síncrono** (stock,
+> usuarios, lecturas), que es donde un timeout sí puede dejar la escritura en
+> aire. Ver [39](39-mensajeria-rabbitmq-masstransit.md).
 
 ## 37.9. Los tests
 
@@ -253,4 +265,5 @@ dotnet test BuildingBlocks.Tests/BuildingBlocks.Tests.csproj
 
 **Ver también**: [35 · Arquitectura de microservicios](35-arquitectura-microservicios.md) ·
 [38 · Comunicación entre microservicios](38-comunicacion-microservicios.md) ·
+[39 · Mensajería con RabbitMQ y MassTransit](39-mensajeria-rabbitmq-masstransit.md) ·
 [23 · Email Services](23-email-services.md)

@@ -12,6 +12,11 @@
 > específicos de esta arquitectura (ver [35 · Arquitectura](35-arquitectura-microservicios.md)).
 
 > **En la arquitectura de microservicios:** el envío es ahora un **microservicio
-> con cola SMTP** (`Services/Email`): los demás le mandan `POST /internal/emails`
-> y reciben `202` al instante. SMTP, plantillas y destinatarios son los mismos
-> que aquí. Ver [38 §38.6](38-comunicacion-microservicios.md).
+> con cola SMTP** (`Services/Email`): los demás **publican un `EnviarEmail` en
+> el bus** (RabbitMQ + outbox transaccional) en vez de llamarlo por HTTP — la
+> ruta `POST /internal/emails` ya no existe (P7). El consumidor valida y escribe
+> en el `Channel` que consume el `EmailBackgroundService`, que es quien habla por
+> SMTP; si `email` está caído, el aviso **espera en la cola** en lugar de
+> perderse. SMTP, plantillas y destinatarios son los mismos que aquí. Ver
+> [38 §38.6](38-comunicacion-microservicios.md) y
+> [39 · Mensajería con RabbitMQ y MassTransit](39-mensajeria-rabbitmq-masstransit.md).

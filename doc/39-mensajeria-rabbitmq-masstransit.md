@@ -1,0 +1,543 @@
+# 39. Mensajería con RabbitMQ y MassTransit
+
+## Índice
+
+- [39.1. El problema: REST no sirve para avisos](#391-el-problema-rest-no-sirve-para-avisos)
+- [39.2. El mapa de publicadores y consumidores](#392-el-mapa-de-publicadores-y-consumidores)
+- [39.3. MassTransit en diez líneas](#393-masstransit-en-diez-líneas)
+- [39.4. Los contratos: un único idioma compartido](#394-los-contratos-un-único-idioma-compartido)
+- [39.5. La vida de un mensaje: colas, reintentos y dead-letter](#395-la-vida-de-un-mensaje-colas-reintentos-y-dead-letter)
+- [39.6. Outbox transaccional: el mensaje NO se pierde](#396-outbox-transaccional-el-mensaje-no-se-pierde)
+- [39.7. Transacción única en los tres servicios](#397-transacción-única-en-los-tres-servicios)
+- [39.8. MongoDB, réplica set y la trampa de la v8](#398-mongodb-réplica-set-y-la-trampa-de-la-v8)
+- [39.9. Cómo se prueba](#399-cómo-se-prueba)
+- [39.10. Qué ha cambiado respecto al monolito y a CQRS](#3910-qué-ha-cambiado-respecto-al-monolito-y-a-cqrs)
+- [39.11. At-least-once e idempotencia](#3911-at-least-once-e-idempotencia)
+- [39.12. Operar el sistema](#3912-operar-el-sistema)
+
+> Este documento es la **segunda parte** de [38 · Comunicación entre
+> microservicios](38-comunicacion-microservicios.md): allí se explica el canal
+> **síncrono** (REST con Refit, el que manda para *pedir*), y aquí el canal
+> **asíncrono** (RabbitMQ + MassTransit, el que manda para *avisar*). Si solo
+> vas a leer uno, lee primero 38 — porque casi todo lo de este documento
+> existe para responder a una pregunta que allí queda abierta: *¿y si el
+> destinatario no está?*
+
+## 39.1. El problema: REST no sirve para avisos
+
+En el monolito, "avisar" era gratis: una llamada a método en memoria y, si
+fallaba, un `try/catch` y un `Log.Warning`. Al repartir en microservicios esa
+misma llamada pasa a ser **red**, y la red tiene una propiedad nueva y
+molesta: **puede estar caída en el momento exacto en que la necesitas**.
+
+El criterio de diseño (el mismo que ya usa [38](38-comunicacion-microservicios.md))
+es que **la respuesta al usuario no depende de un servicio secundario**. Pero
+`try/catch` sobre una llamada HTTP no cumple ese criterio: solo decide *callar*
+el error, no evitar la pérdida.
+
+```mermaid
+sequenceDiagram
+    participant U as Usuario
+    participant O as orders
+    participant M as email (caído)
+
+    Note over O,M: ANTES · fire-and-forget por REST
+    U->>O: POST /api/v1/pedidos/me
+    O->>O: guarda el pedido en Mongo
+    O--xM: POST /internal/emails (conexión rechazada)
+    O->>O: catch → Log.Warning
+    O-->>U: 201 Created
+    Note over M: ❌ El aviso NO existe en ningún sitio.<br/>No hay cola, no hay reintento, no hay rastro.
+```
+
+El pedido se crea (bien), pero el aviso **se pierde para siempre**: no hay
+cola que lo retenga mientras el receptor vuelve, ni forma de enterarte de que
+faltó. Y peor: como el fallo está *silenciado*, el día que dejes de mandar
+emails ni te enteras.
+
+> 🎓 **Por qué no basta con reintentar en el llamante**: reintentar desde
+> `orders` obliga a `orders` a vivir con el ciclo de vida de `email` (cuánto
+> tarda, cuántos reintentos, qué pasa si se cae a mitad). Eso es **acoplamiento
+> temporal**: el emisor y el receptor dejan de poder desplegarse, escalarse y
+> fallar por separado. La cola rompe ese acoplamiento porque **el estado del
+> mensaje pasa a vivir en un sitio que no es de nadie de los dos**.
+
+La solución es cambiar el verbo: en vez de *decirle* a `email` que mande un
+email, se **publica un hecho** en una cola y `email` lo recoge cuando pueda.
+
+```mermaid
+sequenceDiagram
+    participant U as Usuario
+    participant O as orders
+    participant B as RabbitMQ
+    participant M as email
+
+    Note over O,M: DESPUÉS · hecho publicado en el bus
+    U->>O: POST /api/v1/pedidos/me
+    O->>O: guarda el pedido + escribe la fila del outbox<br/>EN LA MISMA transacción
+    O-->>B: (el delivery service enviará la fila)
+    O-->>U: 201 Created
+    Note over B: El mensaje ESPERA en la cola<br/>aunque email esté caído
+    M->>B: consume cuando vuelve
+    M->>M: encola en el Channel → SMTP
+    Note over M: ✅ Ningún aviso se pierde
+```
+
+**La diferencia no es de velocidad, es de quién asume el riesgo**: antes era
+`orders` el que se comía el fallo; ahora es la cola la que retiene el mensaje.
+
+## 39.2. El mapa de publicadores y consumidores
+
+Tres mensajes (contratos) recorren el sistema. Cada uno nace donde ocurre el
+hecho y termina en el servicio que sabe hacer algo con él:
+
+```mermaid
+flowchart LR
+    subgraph productores
+        ID["identity"]
+        CAT["catalog"]
+        ORD["orders"]
+    end
+
+    subgraph bus["RabbitMQ"]
+        Q1["cola enviar-email"]
+        Q2["cola borrar-archivo"]
+        Q3["cola registrar-precio-historico"]
+    end
+
+    subgraph consumidores
+        MAIL["email"]
+        STO["storage"]
+        HIST["historical"]
+    end
+
+    ID -->|"email de bienvenida"| Q1
+    ORD -->|"2 avisos de pedido"| Q1
+    CAT -->|"producto creado · reporte"| Q1
+    CAT -->|"borrar imagen de producto"| Q2
+    CAT -->|"precio de nacimiento / cambio"| Q3
+
+    Q1 --> MAIL
+    Q2 --> STO
+    Q3 --> HIST
+
+    style CAT fill:#e67e22,color:#fff
+    style ORD fill:#9b59b6,color:#fff
+    style ID fill:#16a085,color:#fff
+    style MAIL fill:#f1c40f,color:#000
+    style STO fill:#3498db,color:#fff
+    style HIST fill:#e74c3c,color:#fff
+```
+
+**Lectura**: los tres productores son **hojas hacia atrás** — `identity`,
+`catalog` y `orders` publican y siguen sin esperar nada; los tres consumidores
+son **hojas hacia delante** — nadie los necesita para responder. Esa simetría es
+lo que hace que el grafo de [38](38-comunicacion-microservicios.md) no gane
+ningún ciclo nuevo.
+
+| Contrato | Publica | Consume | ¿Y si el consumidor cae? |
+| --- | --- | --- | --- |
+| `EnviarEmail` | identity, catalog, orders | email | El mensaje espera en la cola |
+| `BorrarArchivo` | catalog | storage | El mensaje espera; el borrado es **idempotente** |
+| `RegistrarPrecioHistorico` | catalog | historical | El mensaje espera; no bloquea el precio |
+
+**Qué NO va por el bus** (y por qué): todo lo que es *pedir* — existencia de
+usuario, descuento atómico de stock, serie de precios leída en una vista—
+sigue en REST con Refit, porque **ahí la respuesta importa**. El bus es para
+cosas que el emisor puede hacer *sin mirar* lo que hace el receptor.
+
+> 🎓 **Regla para decidir (la que vale en clase)**: si el emisor necesita la
+> respuesta para terminar su trabajo → REST. Si solo necesita que *algún día*
+> pase algo → bus. Pregúntate: *¿me importa que llegue en 50 ms?* Si la
+> respuesta es no, no es una llamada, es un aviso.
+
+## 39.3. MassTransit en diez líneas
+
+[MassTransit](38-comunicacion-microservicios.md) es la librería que aporta el
+"dialecto": configuración del bus, consumidores, reintentos y —lo importante
+aquí— el **outbox**. Se registra igual en los 6 servicios que lo usan, con un
+único bloque copiable:
+
+```csharp
+services.AddTiendaMessaging(cfg => {
+    cfg.AddConsumer<EnviarEmailConsumer>();          // quién consume
+    cfg.UsingRabbitMq((context, bus) => {
+        bus.Host(settings.Uri);                       // dónde está el broker
+        bus.ConfigureEndpoints(context);              // colas en kebab-case
+    });
+});
+```
+
+| Pieza | Qué hace | Por qué está así |
+| --- | --- | --- |
+| `AddTiendaMessaging()` | Envuelve el registro (en `BuildingBlocks/Messaging`) | Configuración **idéntica en los 6 servicios**: una sola fuente de verdad |
+| `AddConsumer<T>()` | Declara el consumidor | MassTransit crea la cola y el enlace solo por declararlo |
+| `UsingRabbitMq` | Elige el transporte | El mismo código serviría con otro transporte (cambio de 5 líneas) |
+| `ConfigureEndpoints` | Crea colas en **kebab-case** | `enviar-email`, `borrar-archivo`… nombres legibles en la UI de Rabbit |
+| Retry ×3 con backoff → cola `_error` | Reintenta y luego **no tira el mensaje** | Un mensaje inválido es un *bug del productor*: debe verse, no desaparecer |
+
+**Consumidor = una clase que implementa `IConsumer<T>`**. No hay controller, no
+hay ruta, no hay JWT: el mensaje ya llegó autenticado por la red interna del
+broker.
+
+```csharp
+public sealed class BorrarArchivoConsumer(IStorageService storage, ILogger<...> logger)
+    : IConsumer<BorrarArchivo> {
+    public async Task Consume(ConsumeContext<BorrarArchivo> ctx) {
+        if (string.IsNullOrWhiteSpace(ctx.Message.Url))
+            throw new InvalidOperationException("BorrarArchivo sin Url");  // → reintentos → _error
+        await storage.DeleteFileAsync(ctx.Message.Url);
+    }
+}
+```
+
+> 🎓 **Por qué el `throw` es correcto y no un `return`**: un mensaje con datos
+> corruptos es un fallo del que lo publicó. Si lo "tragas" con un `return`, el
+> bug pasa desapercibido. Si lanzas, MassTransit reintenta 3 veces (por si fue
+> un fallo transitorio) y después **aparca el mensaje en `_error`** con toda su
+> causa: lo ves en la UI del broker, lo reproduces, lo arreglas. Es el mismo
+> espíritu que el DLQ de [37](37-resiliencia-polly.md), pero aplicado a datos
+> en lugar de a conexiones.
+
+## 39.4. Los contratos: un único idioma compartido
+
+Los mensajes viven en `BuildingBlocks/Messaging/Contracts`, compartidos por
+todos los servicios (mismo criterio que los clients Refit de
+[38](38-comunicacion-microservicios.md)):
+
+```csharp
+public sealed record EnviarEmail(string To, string Subject, string Body, bool IsHtml);
+public sealed record BorrarArchivo(string Url);
+public sealed record RegistrarPrecioHistorico(long ProductoId, decimal Precio);
+```
+
+| Decisión | Por qué |
+| --- | --- |
+| `record` (no `class`) | Son **hechos**, no entidades: inmutables, con `==` por valor |
+| En `BuildingBlocks`, no en cada servicio | El contrato es un **acuerdo**, no propiedad de nadie; si cada uno define el suyo, el bus se llena de traducciones |
+| **`decimal`** en `RegistrarPrecioHistorico` | Dinero de punta a punta: en el monolito era `double` y había casts; aquí el dinero es `decimal` en los cuatro repos (el precio que llega a Cassandra es el que se publicó) |
+| Sin colecciones de dominio dentro | El mensaje es chico y autodescriptivo: en la cola viaja serializado (JSON) y nadie debería deserializar un agregado entero |
+
+> ⚠️ **Contrato = API pública, con las mismas reglas**: no se puede cambiar un
+> campo que ya viaja por la cola (los mensajes viejos siguen ahí dentro de la
+> cola cuando despliegues). Se **añade**, no se **renombra**. Esto es
+> "versionado de contratos" y es el primer sitio real donde el alumno ve por qué
+> un `rename` en un DTO no es un refactor inocente.
+
+## 39.5. La vida de un mensaje: colas, reintentos y dead-letter
+
+```mermaid
+flowchart LR
+    P["Productor<br/>Publish()"] -->|1| O["Tabla outbox<br/>(BD del productor)"]
+    O -->|2| D["Delivery service"]
+    D -->|3| X["Exchange de Rabbit"]
+    X -->|4| Q["Cola<br/>enviar-email"]
+    Q -->|5| C["Consumidor"]
+    C -->|"ok"| F["✅ hecho"]
+    C -->|"excepción"| R{"¿Quedan reintentos?"}
+    R -->|"sí (×3 con backoff)"| Q
+    R -->|"no"| E["Cola enviar-email_error<br/>💀 dead-letter"]
+```
+
+**Cola vs. tópico**: aquí todo va a **colas** (un mensaje, un consumidor: el
+email lo manda *el* servicio de email). Los tópicos (publicación a muchos) se
+usarían si hubiera varios suscriptores independientes del mismo hecho; en esta
+serie solo hay uno por mensaje, y `ConfigureEndpoints` lo resuelve.
+
+**Por qué la cola `_error` es más importante que el retry**: los reintentos
+cubren *fallos transitorios* (un reinicio, una latencia puntual). La cola de
+errores cubre lo que los reintentos **no pueden arreglar**: mensajes malos. Sin
+ella, un bug del productor se convierte en un silencio — exactamente el
+problema que veníamos huyendo del `try/catch`.
+
+## 39.6. Outbox transaccional: el mensaje NO se pierde
+
+Este es el corazón del diseño y la razón por la que este repositorio se llama
+*Messaging*. El escenario temible ya no es "el consumidor está caído" (eso lo
+resuelve la cola): es **"el broker está caído cuando publico"**.
+
+Si publicar fuera una llamada a Rabbit y guardar el negocio otra operación,
+habría dos fallos posibles:
+
+```mermaid
+flowchart TB
+    A["Guardo el pedido en Mongo"] --> B{"¿Y si el proceso<br/>muere AQUÍ?"}
+    B -->|"sí"| C["❌ Negocio guardado<br/>aviso perdido"]
+    A --> D["Publico en Rabbit"] --> E{"¿Y si Rabbit<br/>no responde?"}
+    E -->|"sí"| C
+    style C fill:#e74c3c,color:#fff
+```
+
+La ventana existe **sea cual sea el orden**. La solución es no tener dos
+operaciones, sino **una**: el mensaje se escribe *dentro de la misma
+transacción que el negocio*.
+
+```mermaid
+sequenceDiagram
+    participant API as API (command)
+    participant DB as BD (Mongo/Postgres)
+    participant BR as RabbitMQ (CAÍDO)
+    participant DS as Delivery service
+
+    API->>DB: BEGIN TRANSACTION
+    API->>DB: guarda el pedido
+    API->>DB: INSERTA la fila del outbox (mismo commit)
+    API->>DB: COMMIT ✅
+    Note over DB: Todo persistido AUNQUE Rabbit esté caído
+    API-->>API: 201 Created (respuesta rápida)
+
+    Note over DS: Más tarde, Rabbit vuelve
+    DS->>DB: lee outbox pendiente
+    DS-->>BR: publica el mensaje
+    BR-->>DS: OK → se marca como entregado
+    Note over DB: outbox.messages = 0 (drenado)
+```
+
+| Qué garantiza | Cómo |
+| --- | --- |
+| **Cero pérdida con el broker caído** | El mensaje se persiste en la BD **antes** de responder, en la misma transacción que el negocio |
+| **Cero pérdida si el proceso muere** | La fila está en disco; al arrancar, el delivery service la retoma |
+| **At-least-once** | El delivery reintenta hasta confirmar; puede repetir (ver [39.11](#3911-at-least-once-e-idempotencia)) |
+| **Sin tocar los repositorios** | El outbox es infraestructura: publicar escribe una fila, `SaveChanges` la confirma |
+
+> 🎓 **Por qué "outbox duro" (decisión D5) y no "outbox con reintentos"**: la
+> alternativa barata es publicar y, si falla, reintentar en memoria. Eso deja
+> una ventana (proceso muerto entre el negocio y el reintento = mensaje perdido)
+> y un estado volátil en RAM. El outbox en BD **no tiene ventana**: o está todo
+> commitado o no está nada. En clase es la demostración física de *atomicidad
+> distribuida* — y es la misma idea que ya viste con las transacciones de
+> [15 · Pedidos y transacciones](15-pedidos-transacciones.md), solo que aquí
+> "transacción" cruza el límite entre una BD y un broker.
+
+**Dónde vive cada outbox** (una base de datos por servicio, ver
+[35](35-arquitectura-microservicios.md)):
+
+```mermaid
+flowchart TB
+    subgraph catalog["catalog (PostgreSQL)"]
+        T1["catalog_db:<br/>OutboxMessage · OutboxState · InboxState"]
+    end
+    subgraph identity["identity (PostgreSQL)"]
+        T2["identity_db:<br/>OutboxMessage · OutboxState · InboxState"]
+    end
+    subgraph orders["orders (MongoDB · réplica set rs0)"]
+        T3["orders_db:<br/>outbox.messages · outbox.states"]
+    end
+    T1 --> D1["Delivery service<br/>de catalog"]
+    T2 --> D2["Delivery service<br/>de identity"]
+    T3 --> D3["Delivery service<br/>de orders"]
+    D1 & D2 & D3 --> R["RabbitMQ"]
+
+    style R fill:#f1c40f,color:#000
+```
+
+## 39.7. Transacción única en los tres servicios
+
+El outbox solo es atómico si **el commit es único**. En este repositorio eso se
+consigue con un *behavior* de MediatR — la misma técnica de pipeline que ya
+usáis con CQRS ([14](14-mediatr-cqrs-eventos.md)), aplicada aquí a la
+transacción:
+
+```mermaid
+sequenceDiagram
+    participant C as Controller
+    participant B as TransactionBehavior
+    participant H as Handler (negocio)
+    participant R as Repositorio
+    participant N as Notification handlers<br/>(publican)
+
+    C->>B: Send(CreatePedidoCommand)
+    B->>B: BeginTransaction()
+    B->>H: next()
+    H->>R: guarda el pedido (SaveChanges DENTRO)
+    H->>N: Publish(PedidoCreadoNotification)
+    N->>N: publica en el outbox (misma transacción)
+    H-->>B: resultado
+    B->>B: COMMIT 🎯
+    B-->>C: 201 Created
+    Note over B: ¿Alguien lanza? → no hay COMMIT<br/>→ rollback total: "nada ocurrió"
+```
+
+| Servicio | Comportamiento | Transacción |
+| --- | --- | --- |
+| catalog | `TransactionBehavior` sobre `CatalogDbContext` | `BeginTransaction → handler → Commit` |
+| identity | `TransactionBehavior` sobre `TiendaDbContext` | igual (IdentityCore comparte el mismo contexto) |
+| orders | `TransactionBehavior` sobre el `MongoDbContext` del outbox | `BeginTransaction → handler → CommitTransaction` |
+
+**Qué gana la transacción única** (y por qué se cambió de dos commits a uno):
+
+1. **Cero ventana de pérdida**: no hay instante en el que exista el negocio y
+   falte el mensaje.
+2. **Un solo concepto que enseñar**: los tres servicios explican lo mismo.
+3. **El 500 significa "nada ocurrió"**: si un handler de notificación falla
+   (p.ej. Mongo caído), se revierte *todo*; antes devolvías 500 **con el pedido
+   ya creado** — un estado raro de explicar.
+
+> ⚠️ **Efecto secundario documentado**: las invalidaciones de caché que hacen
+> los handlers pasan unos milisegundos *antes* del commit. Es una ventana
+> despreciable y se asume; lo que no se asume es perder mensajes.
+
+> 🎓 **Por qué un behavior y no `try/catch` en cada handler**: la transacción
+> es una **política transversal** (como el middleware HTTP de
+> [02](02-arquitectura-pipeline-http.md)) — se aplica a *todo* `…Command` sin
+> repetirla ni permitir que alguien se la salte. En MediatR, eso es exactamente
+> lo que hace un `IPipelineBehavior`: el mismo pipeline que ya usáis para
+> validación, ahora para atomicidad.
+
+## 39.8. MongoDB, réplica set y la trampa de la v8
+
+`orders` usa MongoDB, y MongoDB **solo permite transacciones en un clúster
+(réplica set)**, no en una instancia suelta. Por eso el compose levanta `rs0`
+con un nodo (ver [09 · MongoDB y Cassandra](09-mongodb-cassandra.md)): no es
+"por si acaso", es **requisito del outbox**.
+
+La segunda lección es del propio código de MassTransit. En la **v8.5.11**
+(pineada en `Directory.Packages.props`; la v9+ es comercial), el contexto
+Mongo del outbox **abre la transacción pero no la cierra**: el commit lo tiene
+que pedir la aplicación.
+
+```mermaid
+flowchart LR
+    A["AddSend() en MongoDbScopedBusContext"] --> B["BeginTransaction +<br/>inserta OutboxState"]
+    B --> C{"¿Alguien llama<br/>CommitTransaction?"}
+    C -->|"no"| D["❌ Dispose aborta la<br/>transacción = PÉRDIDA SILENCIOSA<br/>ni error, ni log, ni fila"]
+    C -->|"sí (nuestro code)"| E["✅ Negocio + outbox en<br/>un único commit"]
+    style D fill:#e74c3c,color:#fff
+    style E fill:#27ae60,color:#fff
+```
+
+Ese "❌" se reproduciró **en vivo** durante el desarrollo: siete publicaciones
+con el broker caído, cero filas en Mongo y ni un solo error en los logs. Se
+detectó mirando el código fuente de la librería, no con un test — y por eso el
+patrón final es `BeginTransaction → negocio → publicaciones → CommitTransaction`
+(explicitísimo, exactamente como el sample oficial `Sample-Outbox`).
+
+| Versión | Qué pasa |
+| --- | --- |
+| **8.5.11 (aquí)** | La app debe pedir el commit: `MongoDbContext.CommitTransaction(...)` |
+| **9.x** | Existe `ITransactionalOutbox.Commit` — la librería lo hace sola. **No se usa**: es comercial |
+
+## 39.9. Cómo se prueba
+
+Tres niveles, de más rápido a más lento, todos en la solución:
+
+```mermaid
+flowchart TB
+    U["Nivel 1 · Unit<br/>AddMassTransitTestHarness"] -->|"bus en memoria<br/>milisegundos"| I["Nivel 2 · Integración<br/>contenedor RabbitMQ real"]
+    I -->|"cola real<br/>segundos"| E["Nivel 3 · E2E<br/>4 suites contra la pila entera"]
+    style U fill:#27ae60,color:#fff
+    style I fill:#f39c12,color:#fff
+    style E fill:#8e44ad,color:#fff
+```
+
+| Nivel | Qué comprueba | Ejemplo |
+| --- | --- | --- |
+| **Harness** (3 consumidores, 6 tests) | Publicar → consumir → *efecto real* sin broker | `BorrarArchivoConsumer` llama a `DeleteFileAsync(url)` una vez; con `Url` vacío **no** la llama y el mensaje acaba en `_error` |
+| **Contenedor RabbitMQ** | El transporte de verdad: host, credenciales, formato de colas | `EnviarEmailRabbitIntegrationTests`: publica por la cola real y verifica el email en el `Channel` |
+| **Outbox** | Broker caído → fila persistida → entrega al volver | `BusOutboxIntegrationTests` + la prueba manual con `docker stop tienda-local-rabbitmq` |
+| **E2E (4 suites)** | Que nada de lo anterior rompió la API pública | Automation 151 · Newman 145/217 · Bruno local · Bruno Docker |
+
+> 🎓 **El detalle didáctico del harness**: el test harness registra también los
+> consumos **fallidos** (`ConsumeFault`), por eso los tests negativos no cuelgan
+> esperando un `Any<T>()` que nunca llegaría — y por eso se puede asertar
+> *"el mensaje malo llegó, y no se tocó el storage"*.
+
+**La prueba de recuperación** es la que conviene hacer en clase (corta, visual,
+inolvidable):
+
+```bash
+docker stop tienda-local-rabbitmq      # caemos el broker
+# → crear producto (catalog), usuario (identity), pedido (orders)
+# → SELECT count(*) FROM "OutboxMessage" → 2 y 1 · outbox.messages → 2
+docker start tienda-local-rabbitmq      # lo devolvemos
+# → 4 emails en el log + histórico registrado
+# → outbox drenado a 0 en los tres servicios
+```
+
+## 39.10. Qué ha cambiado respecto al monolito y a CQRS
+
+El sistema es **más complejo** que el monolito, y conviene decir *por qué
+compensa* esa complejidad en vez de presentarla como progreso automático.
+
+```mermaid
+flowchart LR
+    subgraph mono["Monolito / CQRS"]
+        A1["Handler MediatR"] -->|"| método"| A2["Servicio"]
+        A2 --> A3["BD"]
+        A4["Aviso"] -.->|"| método + try/catch"| A2
+    end
+
+    subgraph micro["Messaging (aquí)"]
+        B1["Handler MediatR"] --> B2["BD + outbox"]
+        B1 --> B3["Publica un hecho"]
+        B3 -.->|cola| B4["Otro proceso"]
+        B5["Delivery service"] -->|"retoma si hace falta"| B2
+    end
+```
+
+| Eje | Monolito / CQRS | Messaging (este repo) | ¿Por qué cambió? |
+| --- | --- | --- | --- |
+| **Llamada** | Método en memoria | Mensaje serializado en una cola | El receptor vive en **otro proceso** |
+| **Si el receptor cae** | `try/catch` → aviso perdido | La cola retiene el mensaje | La red ahora *puede* estar caída |
+| **Atomicidad** | Una transacción de BD | Transacción BD **+** outbox | El mensaje *también* es estado que se debe persistir |
+| **Orden** | Llamada en línea | En cola, at-least-once | Aparecen la **idempotencia** y el "¿y si llega dos veces?" |
+| **Fallo visible** | Log del emisor | Cola `_error` | El bug lo ve quien lo arregla (el productor) |
+| **Despliegue** | Todo junto | Receptor fuera de servicio sin parar al emisor | Desacoplamiento **temporal** |
+
+**Cuándo NO usar un bus** (lo contrario también se enseña): cualquier cosa que
+el usuario *espere* — login, lectura de un pedido, descuento de stock con
+respuesta— sigue en REST, porque un mensaje en cola **no contesta**. Confundir
+ambos casos es el error clásico de arquitectura: *eventual consistency* ahí
+donde hacía falta *consistencia inmediata*.
+
+Ver también: [35 · Arquitectura de microservicios](35-arquitectura-microservicios.md) ·
+[38 · Comunicación entre microservicios](38-comunicacion-microservicios.md) ·
+[14 · MediatR, CQRS y eventos](14-mediatr-cqrs-eventos.md) ·
+[12 · CQRS: commands y queries](12-cqrs-commands-queries.md)
+
+## 39.11. At-least-once e idempotencia
+
+El contrato del bus es **at-least-once**: el mensaje se entrega *al menos una
+vez*, pero puede repetirse (un crash entre "enviado" y "marcado como
+entregado" obliga a reenviar). La consecuencia directa es que **el consumidor
+debe poder tratar un duplicado sin romper**:
+
+| Consumidor | ¿Es seguro con duplicados? | Por qué |
+| --- | --- | --- |
+| `EnviarEmailConsumer` | ⚠️ Puede mandar dos emails | Se asume razonable; se mitiga con deduplicación por `MessageId` en el **inbox** |
+| `BorrarArchivoConsumer` | ✅ Sí | El borrado es **idempotente**: borrar dos veces = borrar una |
+| `RegistrarPrecioHistoricoConsumer` | ✅ Sí | Reescribir el mismo punto de precio de la serie es inocuo |
+
+Las tablas `InboxState` / `OutboxState` del outbox (ya creadas en las tres BDs)
+son justo el mecanismo de **deduplicación**: guardan el `MessageId` procesado
+durante una ventana (`DuplicateDetectionWindow`) para que un mensaje repetido no
+se procese dos veces. Está montado y es el siguiente paso natural de clase.
+
+> 🎓 **Idempotencia = diseño, no suerte**: fíjate que la tabla de "qué ya vi"
+> es de la misma familia que la de "qué aún no he enviado". Mismo patrón, dos
+> direcciones.
+
+## 39.12. Operar el sistema
+
+| Qué | Cómo |
+| --- | --- |
+| Ver colas y mensajes | UI de Rabbit en `http://localhost:15672` (solo 127.0.0.1) |
+| Ver que hay algo pendiente | Pestaña *Queues* → `enviar-email` con mensajes > 0 |
+| Ver un mensaje fallido | Cola `enviar-email_error` → *Get messages* → causa completa |
+| Ver la entrega | Logs de los servicios en `Temp\tienda-logs\*` (`Encolado desde el bus`, `Borrado desde el bus`, `Precio registrado desde el bus`) |
+| Ver el outbox | `SELECT count(*) FROM "OutboxMessage"` en `catalog_db`/`identity_db`; `outbox.messages` en `orders_db` |
+| Levantar todo | `.\Start-Api.ps1` (infra + 9 servicios + gateway) |
+| Parar todo | `.\Start-Api.ps1 -Parar` |
+
+**Señales de que va bien**: colas a 0, outbox a 0, y los tres logs de
+consumidores avanzando después de cada operación. Señal de que algo va mal:
+cola con mensajes creciendo y consumidor en silencio → mira la cola `_error`.
+
+---
+
+**Ver también**: [35 · Arquitectura de microservicios](35-arquitectura-microservicios.md) ·
+[37 · Resiliencia (Polly)](37-resiliencia-polly.md) ·
+[38 · Comunicación entre microservicios](38-comunicacion-microservicios.md) ·
+[23 · Email Services](23-email-services.md) ·
+[26 · Testing](26-testing.md) ·
+[14 · MediatR, CQRS y eventos](14-mediatr-cqrs-eventos.md)
