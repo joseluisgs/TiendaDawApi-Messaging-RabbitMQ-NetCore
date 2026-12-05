@@ -13,11 +13,13 @@
 //   · "Stubs": documentos cuyo contenido canónico vive en el repositorio
 //     original (`> **Este documento vive en el proyecto original.**`). Solo se
 //     les exige el H1.
-//   · `## Indice` sin tilde (docs antiguos) — se aceptan las dos grafías.
+//   · `## Indice` sin tilde (docs antiguos) — se aceptan las dos grafías, y
+//     también los documentos SIN índice: el contenido empieza en la primera
+//     sección `##` (la regla lo permite).
 //   · Las anclas pueden ir con o sin acentos (`#387-qué-...` y
 //     `#171-autenticacion-...` conviven): se comparan normalizando.
 //   · El README lleva una descripción entre el H1 y el índice (estilo de la
-//     serie en los 4 repos): a él solo se le pide H1, índice y enlaces sanos.
+//     serie en los 4 repos): a él solo se le pide H1 y enlaces sanos.
 //
 // Comprueba en TODOS los ficheros:
 //   · los enlaces relativos a otros .md apuntan a ficheros que existen;
@@ -92,8 +94,7 @@ for (const f of OBJETIVOS) {
   const lineas = textoPorFichero.get(f);
   const rel = basename(f);
   const esGuia = f.includes("/doc/") || f.includes("\\doc\\");
-  const esReadme = !esGuia;
-  const esStub = lineas.some((l) => l.includes("Este documento vive en el proyecto original"));
+  const esStub = lineas.some((l) => l.includes("Este documento vive en el"));
 
   // 1) H1 como primera línea no vacía.
   let i = 0;
@@ -103,28 +104,28 @@ for (const f of OBJETIVOS) {
     continue;
   }
 
-  // 2) camino hasta el índice.
+  // 2) camino hasta la primera sección.
   if (esStub) {
-    // El stub solo redirige: sin índice exigido.
-  } else {
-    let hayIndice = false;
+    // "Este documento vive en el proyecto/repo original": solo redirige,
+    // su contenido canónico está en otro repositorio → solo se exige el H1.
+  } else if (esGuia) {
+    // Regla de AGENTS.md: NADA entre el H1 y el índice; y si el documento no
+    // tiene índice, su contenido empieza dentro de la primera sección `##`.
+    let haySeccion = false;
     for (let j = i + 1; j < lineas.length; j++) {
       const l = lineas[j].trim();
       if (l === "") continue;
-      if (/^##\s+[ÍI]ndice\s*$/.test(l)) {
-        hayIndice = true;
+      if (/^##\s/.test(l)) {
+        haySeccion = true;
         break;
       }
-      // En doc/: lo que haya entre H1 e índice es una incidencia.
-      // En README: se permite la descripción de la serie, se sigue buscando.
-      if (esGuia) {
-        anotar(f, j + 1, "contenido entre el H1 y el indice: " + JSON.stringify(l.slice(0, 60)));
-        break;
-      }
-      if (esReadme && /^##\s/.test(l)) break; // llegó otra sección sin índice
+      anotar(f, j + 1, "contenido entre el H1 y la primera seccion `##`: "
+        + JSON.stringify(l.slice(0, 60)));
+      break;
     }
-    if (!hayIndice) anotar(f, 0, "falta la seccion `## Indice`");
+    if (!haySeccion) anotar(f, 0, "no hay ninguna seccion `##` tras el H1");
   }
+  // El README (fuera de doc/) solo exige el H1: es el estilo de la serie.
 
   // 3) enlaces a otros .md y anclas internas.
   const misAnclas = anclasPorFichero.get(f);
