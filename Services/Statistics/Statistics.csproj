@@ -17,6 +17,10 @@
         <PackageReference Include="FluentValidation.AspNetCore"/>
         <PackageReference Include="MediatR"/>
         <PackageReference Include="MongoDB.Bson"/>
+        <!-- Fase B · B3: statistics deja de preguntar el catálogo por Refit y
+             proyecta sus copias en statistics_db (misma PostgreSQL de siempre). -->
+        <PackageReference Include="Microsoft.EntityFrameworkCore"/>
+        <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL"/>
         <PackageReference Include="Refit"/>
         <PackageReference Include="Refit.HttpClientFactory"/>
         <PackageReference Include="Serilog.AspNetCore"/>

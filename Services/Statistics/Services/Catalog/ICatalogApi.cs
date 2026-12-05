@@ -5,10 +5,10 @@ namespace TiendaApi.Api.Services.Catalog;
 
 /// <summary>
 ///     Contrato Refit del microservicio <b>catalog</b> (rutas públicas, R7).
-///     🎓 Statistics no tiene BD: pide los catálogos completos paginando (los
-///     endpoints son paginados; se recorre hasta tenerlos todos) y los convierte en
-///     los modelos de dominio que consume <c>EstadisticasCalculator</c> — así el
-///     cálculo es BYTE IDÉNTICO al del monolito.
+///     🎓 Desde la Fase B (B3) este contrato lo usa SOLO el backfill de la
+///     proyección: en el arranque recorre las páginas (los endpoints son
+///     paginados; se recorre hasta tenerlos todos) e importa la instantánea en
+///     <c>statistics_db</c>. Las vistas ya no lo llaman: leen la copia local.
 /// </summary>
 public interface ICatalogApi {
     /// <summary>Página de productos (el read model de Mongo).</summary>
@@ -39,6 +39,16 @@ public interface ICatalogApi {
     /// <param name="size">Tamaño.</param>
     [Get("/api/v1/proveedores")]
     Task<PagedResult<ProveedorSnapshot>> GetProveedoresAsync([Query] int page, [Query] int size);
+
+    /// <summary>
+    ///     Snapshot COMPLETO de proveedores (rutas internas, R7): lo usa el
+    ///     backfill de la proyección. 🎓 El listado público exige ADMIN y en el
+    ///     arranque no hay JWT que reenviar (medido en B3: 401 y la copia
+    ///     llegaba sin los proveedores de la semilla).
+    /// </summary>
+    /// <returns>La lista entera (el filtro global excluye los borrados).</returns>
+    [Get("/internal/proveedores")]
+    Task<List<ProveedorSnapshot>> GetProveedoresSnapshotAsync();
 }
 
 /// <summary>
