@@ -21,13 +21,11 @@ public class TiendaQueryTests {
     // Se recrean en [SetUp]: cada test parte de mocks limpios (NUnit reutiliza
     // la instancia del fixture).
     private Mock<IProyeccionRepository> _proyeccion = null!;
-    private Mock<IOrdersApi> _orders = null!;
     private TiendaQuery _query = null!;
 
     [SetUp]
     public void SetUp() {
         _proyeccion = new Mock<IProyeccionRepository>();
-        _orders = new Mock<IOrdersApi>();
         _query = new TiendaQuery();
 
         _proyeccion.Setup(r => r.GetProductosAsync(It.IsAny<int>(), It.IsAny<int>(),
@@ -113,55 +111,58 @@ public class TiendaQueryTests {
     // â”€â”€ pedidos â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     [Test]
-    public async Task GetPedidos_DevuelveLoQueOrdersDiga() {
-        _orders.Setup(o => o.GetPedidosAsync())
+    public async Task GetPedidos_DevuelveLaProyeccionLocal() {
+        _proyeccion.Setup(r => r.GetPedidosAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<PedidoDto> {
                 new("6af0b4ed01265a8f9a0bebe8", 2, null!, [], 10m, "PENDIENTE", null, DateTime.UtcNow)
             });
 
-        IReadOnlyList<PedidoDto> resultado = await _query.GetPedidos(_orders.Object);
+        IReadOnlyList<PedidoDto> resultado = await _query.GetPedidos(_proyeccion.Object);
 
         resultado.Should().ContainSingle();
-        _orders.Verify(o => o.GetPedidosAsync(), Times.Once);
+        _proyeccion.Verify(r => r.GetPedidosAsync(It.IsAny<CancellationToken>()), Times.Once,
+            "la query lee la copia local: ya no hay llamada REST a orders (B2)");
     }
 
     [Test]
-    public async Task GetMisPedidos_SinClaim_DejaDeLlamar() {
+    public async Task GetMisPedidos_SinClaim_NoConsulta() {
         var sinClaims = new ClaimsPrincipal(new ClaimsIdentity());
 
-        GraphQLException? lanzada = await CapturarAsync(() => _query.GetMisPedidos(sinClaims, _orders.Object));
+        GraphQLException? lanzada = await CapturarAsync(() => _query.GetMisPedidos(sinClaims, _proyeccion.Object));
 
-        lanzada.Should().NotBeNull("un token sin identidad no debe llegar a orders");
-        _orders.Verify(o => o.GetMisPedidosAsync(), Times.Never);
+        lanzada.Should().NotBeNull("un token sin identidad no debe consultar nada");
+        _proyeccion.Verify(r => r.GetMisPedidosAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     [Test]
-    public async Task GetMisPedidos_ConClaim_DelegaElFiltroEnOrders() {
+    public async Task GetMisPedidos_ConClaim_FiltraEnLaProyeccionLocal() {
         // El filtro por usuario lo aplica orders con el JWT: GraphQL solo propaga.
         var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "2") }, "test");
         var user = new ClaimsPrincipal(identity);
 
-        _orders.Setup(o => o.GetMisPedidosAsync())
+        _proyeccion.Setup(r => r.GetMisPedidosAsync(2, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<PedidoDto> {
                 new("6af0b4ed01265a8f9a0bebe9", 2, null!, [], 5m, "PENDIENTE", null, DateTime.UtcNow)
             });
 
-        IReadOnlyList<PedidoDto> resultado = await _query.GetMisPedidos(user, _orders.Object);
+        IReadOnlyList<PedidoDto> resultado = await _query.GetMisPedidos(user, _proyeccion.Object);
 
         resultado.Should().ContainSingle(p => p.UserId == 2);
-        _orders.Verify(o => o.GetMisPedidosAsync(), Times.Once,
-            "el filtro por usuario es responsabilidad de orders (/me)");
+        _proyeccion.Verify(r => r.GetMisPedidosAsync(2, It.IsAny<CancellationToken>()), Times.Once,
+            "el filtro por usuario se aplica sobre la proyección con el userId del claim");
     }
 
     [Test]
-    public async Task GetMisPedidos_ClaimNoNumerico_DejaDeLlamar() {
+    public async Task GetMisPedidos_ClaimNoNumerico_NoConsulta() {
         var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "abc") }, "test");
         var user = new ClaimsPrincipal(identity);
 
-        GraphQLException? lanzada = await CapturarAsync(() => _query.GetMisPedidos(user, _orders.Object));
+        GraphQLException? lanzada = await CapturarAsync(() => _query.GetMisPedidos(user, _proyeccion.Object));
 
         lanzada.Should().NotBeNull("un claim no numérico no identifica a nadie");
-        _orders.Verify(o => o.GetMisPedidosAsync(), Times.Never);
+        _proyeccion.Verify(r => r.GetMisPedidosAsync(It.IsAny<long>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     /// <summary>

@@ -9,6 +9,8 @@ using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Pedidos;
 using TiendaApi.Api.Services.Cache;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
 namespace TiendaApi.Api.MediatR.Pedidos.Commands;
 
 /// <summary>
@@ -21,6 +23,7 @@ public record DeleteMyPedidoCommand(string Id, long UserId)
 ///     Handler del comando DeleteMyPedidoCommand.
 /// </summary>
 public class DeleteMyPedidoCommandHandler(
+    IPublishEndpoint publishEndpoint,
     IPedidosRepository repository,
     IMediator mediator,
     ICacheService cacheService,
@@ -55,6 +58,7 @@ public class DeleteMyPedidoCommandHandler(
         await cacheService.RemoveAsync($"pedidos:{request.Id}");
         await outputCacheStore.EvictByTagAsync("pedidos", cancellationToken);
 
-        return UnitResult.Success<DomainError>();
+                await publishEndpoint.Publish(OrdersProyeccion.De(pedido, isDeleted: true), cancellationToken);
+return UnitResult.Success<DomainError>();
     }
 }

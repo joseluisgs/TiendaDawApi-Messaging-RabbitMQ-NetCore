@@ -41,7 +41,7 @@ public class UpdateMyPedidoCommandHandlerTests {
         repository.Setup(r => r.UpdateAsync(It.IsAny<Pedido>())).ReturnsAsync((Pedido p) => p);
 
         var dto = new UpdatePedidoDto { DireccionEnvio = "Nueva direccion" };
-        var handler = new UpdateMyPedidoCommandHandler(repository.Object, Mock.Of<IMediator>(), cacheService.Object,
+        var handler = new UpdateMyPedidoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, Mock.Of<IMediator>(), cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =
@@ -59,7 +59,7 @@ public class UpdateMyPedidoCommandHandlerTests {
         repository.Setup(r => r.FindByIdAsync("PED-2024-0001")).ReturnsAsync(pedido!);
 
         var dto = new UpdatePedidoDto { DireccionEnvio = "Nueva direccion" };
-        var handler = new UpdateMyPedidoCommandHandler(repository.Object, Mock.Of<IMediator>(), cacheService.Object,
+        var handler = new UpdateMyPedidoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, Mock.Of<IMediator>(), cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =
@@ -77,7 +77,7 @@ public class UpdateMyPedidoCommandHandlerTests {
         repository.Setup(r => r.FindByIdAsync("PED-2024-0001")).ReturnsAsync(pedido!);
 
         var dto = new UpdatePedidoDto { DireccionEnvio = "Nueva direccion" };
-        var handler = new UpdateMyPedidoCommandHandler(repository.Object, Mock.Of<IMediator>(), cacheService.Object,
+        var handler = new UpdateMyPedidoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, Mock.Of<IMediator>(), cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =
@@ -100,7 +100,7 @@ public class UpdateMyPedidoCommandHandlerTests {
         repository.Setup(r => r.UpdateAsync(It.IsAny<Pedido>())).ReturnsAsync((Pedido p) => p);
 
         var dto = new UpdatePedidoDto { DireccionEnvio = "Nueva direccion" };
-        var handler = new UpdateMyPedidoCommandHandler(repository.Object, mediator.Object, cacheService.Object,
+        var handler = new UpdateMyPedidoCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, mediator.Object, cacheService.Object,
             Mock.Of<IOutputCacheStore>());
 
         Result<PedidoDto, DomainError> result =
