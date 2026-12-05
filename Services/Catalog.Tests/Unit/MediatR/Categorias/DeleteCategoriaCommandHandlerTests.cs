@@ -19,7 +19,7 @@ public class DeleteCategoriaCommandHandlerTests {
         repository.Setup(r => r.DeleteAsync(1)).ReturnsAsync(true);
         var outputCacheStore = new Mock<IOutputCacheStore>();
         var handler =
-            new DeleteCategoriaCommandHandler(repository.Object, cacheService.Object, outputCacheStore.Object);
+            new DeleteCategoriaCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, cacheService.Object, outputCacheStore.Object);
 
         UnitResult<DomainError> result = await handler.Handle(new DeleteCategoriaCommand(1), CancellationToken.None);
 
@@ -33,7 +33,7 @@ public class DeleteCategoriaCommandHandlerTests {
         repository.Setup(r => r.FindByIdAsync(999)).ReturnsAsync((Categoria?)null);
         var outputCacheStore = new Mock<IOutputCacheStore>();
         var handler =
-            new DeleteCategoriaCommandHandler(repository.Object, cacheService.Object, outputCacheStore.Object);
+            new DeleteCategoriaCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, cacheService.Object, outputCacheStore.Object);
 
         UnitResult<DomainError> result = await handler.Handle(new DeleteCategoriaCommand(999), CancellationToken.None);
 
@@ -48,7 +48,7 @@ public class DeleteCategoriaCommandHandlerTests {
         repository.Setup(r => r.CountProductosAsync(1)).ReturnsAsync(3);
         var outputCacheStore = new Mock<IOutputCacheStore>();
         var handler =
-            new DeleteCategoriaCommandHandler(repository.Object, cacheService.Object, outputCacheStore.Object);
+            new DeleteCategoriaCommandHandler(new Mock<MassTransit.IPublishEndpoint>().Object, repository.Object, cacheService.Object, outputCacheStore.Object);
 
         UnitResult<DomainError> result = await handler.Handle(new DeleteCategoriaCommand(1), CancellationToken.None);
 

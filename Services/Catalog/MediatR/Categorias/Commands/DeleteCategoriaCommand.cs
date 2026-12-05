@@ -7,6 +7,8 @@ using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Categorias;
 using TiendaApi.Api.Services.Cache;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
 namespace TiendaApi.Api.MediatR.Categorias.Commands;
 
 /// <summary>
@@ -19,6 +21,7 @@ public record DeleteCategoriaCommand(long Id)
 ///     Handler del comando DeleteCategoriaCommand.
 /// </summary>
 public class DeleteCategoriaCommandHandler(
+    IPublishEndpoint publishEndpoint,
     ICategoriaRepository repository,
     ICacheService cacheService,
     IOutputCacheStore outputCacheStore)
@@ -37,6 +40,7 @@ public class DeleteCategoriaCommandHandler(
         }
 
         await repository.DeleteAsync(request.Id);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(categoria, isDeleted: true), cancellationToken);
 
         await cacheService.RemoveAsync($"categorias:{request.Id}");
         await outputCacheStore.EvictByTagAsync("categorias", cancellationToken);

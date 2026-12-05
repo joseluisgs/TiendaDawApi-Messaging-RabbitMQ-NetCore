@@ -419,7 +419,14 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-graphql
     environment:
-      <<: *jwt
+      # Fase B · B1: GraphQL ya tiene BD propia (graphql_db) con las
+      # proyecciones de catalog, y escucha el bus para recibirlas.
+      <<: [*jwt, *messaging]
+      ConnectionStrings__DefaultConnection: Host=postgres;Database=graphql_db;Username=${POSTGRES_USER:-admin};Password=${POSTGRES_PASSWORD:-admin123}
+    depends_on:
+      postgres: { condition: service_healthy }
+      catalog: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
 
 # ================================ Red y volúmenes ===========================
 networks:

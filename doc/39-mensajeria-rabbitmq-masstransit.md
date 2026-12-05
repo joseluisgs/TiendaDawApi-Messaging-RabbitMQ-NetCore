@@ -14,6 +14,7 @@
 - [39.10. Qué ha cambiado respecto al monolito y a CQRS](#3910-qué-ha-cambiado-respecto-al-monolito-y-a-cqrs)
 - [39.11. At-least-once e idempotencia](#3911-at-least-once-e-idempotencia)
 - [39.12. Operar el sistema](#3912-operar-el-sistema)
+- [39.13. Fase B: proyecciones (leer sin preguntar)](#3913-fase-b-proyecciones-leer-sin-preguntar)
 
 > Este documento es la **segunda parte** de [38 · Comunicación entre
 > microservicios](38-comunicacion-microservicios.md): allí se explica el canal
@@ -571,6 +572,84 @@ comportamiento que sale de no tener inbox donde se consume.
 **Señales de que va bien**: colas a 0, outbox a 0, y los tres logs de
 consumidores avanzando después de cada operación. Señal de que algo va mal:
 cola con mensajes creciendo y consumidor en silencio → mira la cola `_error`.
+
+## 39.13. Fase B: proyecciones (leer sin preguntar)
+
+Hasta aquí el bus servía para **avisar** (emails, borrados, precios) mientras las
+lecturas seguían yendo a REST: `statistics`, `backup` y `graphql` **agregaban
+llamando a los dueños** en cada query. La Fase B invierte esa regla para las
+lecturas: cada agregador mantiene **su propia copia** y la mantiene viva con
+eventos — *event-carried state transfer*.
+
+```mermaid
+flowchart LR
+    subgraph due["Dueño del dato"]
+        CAT["catalog<br/>PostgreSQL (fuente de verdad)"]
+    end
+
+    CAT -->|"1 · el comando publica<br/>el estado COMPLETO"| OX["outbox de catalog"]
+    OX --> B["RabbitMQ"]
+
+    subgraph bff["Agregador"]
+        GL["graphql"]
+        DB[("graphql_db<br/>productos_proyeccion")]
+        GL --> DB
+    end
+
+    B -->|"2 · upsert por Id"| DB
+
+    F["3 · al arrancar, si la copia<br/>está vacía → instantánea por REST<br/>(backfill, una sola vez)"] -.-> DB
+
+    style CAT fill:#e67e22,color:#fff
+    style DB fill:#27ae60,color:#fff
+```
+
+| Pieza | Dónde vive | Qué hace |
+| --- | --- | --- |
+| `Proyectar{Producto,Categoria,Proveedor}` | `BuildingBlocks/Messaging/Contracts` | Estado completo de la entidad (incluye `IsDeleted` y los nombres desnormalizados) |
+| `CatalogoProyeccion` | catalog · **11 puntos de publicación** | Fábrica única: **1 línea** por command |
+| `TransactionBehavior` (catalog) | catalog · **antes del `Commit`** | `SaveChangesAsync` → persiste lo publicado |
+| `CatalogoProyeccionConsumer` | graphql | `upsert` por clave en `graphql_db` |
+| `ProyeccionInitializerExtensions` | graphql · arranque | `EnsureCreated` + **instantánea** si la copia está vacía |
+| `ProyeccionRepository` | graphql · queries | Orden `OrderBy(Nombre)` idéntico al REST que sustituye |
+
+### 39.13.1. El bug que enseña el patrón: publicar ≠ persistir
+
+La primera versión de B1 publicó `ProyectarProducto` **después** del último
+`SaveChanges` del handler. Resultado, medido en vivo:
+
+```mermaid
+sequenceDiagram
+    participant C as catalog
+    participant DB as PostgreSQL
+    participant G as graphql
+
+    C->>C: guardar el producto (SaveChanges)
+    C->>C: publicar ProyectarProducto<br/>(solo al change tracker ❌)
+    C-->>DB: COMMIT (la fila del outbox NO existe)
+    Note over G: la copia se queda congelada:<br/>precio antiguo para siempre
+```
+
+**Dos síntomas** que delataron el fallo (los dos medidos, no supuestos): la
+proyección de GraphQL devolvía el precio de la semilla, y la cadena del precio
+pasó de **~140 ms a ~1100 ms**. La corrección es **un `SaveChanges` antes del
+`Commit`**, en un solo sitio:
+
+```csharp
+TResponse respuesta = await next();
+await dbContext.SaveChangesAsync(cancellationToken);   // ← el outbox vive aquí
+await transaction.CommitAsync(cancellationToken);
+```
+
+> 🎓 **La regla que hay que llevarse**: en el outbox, **publicar solo mete una
+> fila en memoria; quien la fija es el `SaveChanges`**. Si tu publicación ocurre
+> *después* del último guardado del handler, el mensaje se pierde **sin ningún
+> error**: ni log, ni excepción, ni cola. Por eso el guardado vive en el
+> behavior (un único punto) y no repartido por los commands.
+>
+> 🎓 Y una segunda, igual de útil: **la latencia del outbox se mide, no se
+> adivina**. Antes de culpar a un cambio nuevo, se mide la línea base (aquí:
+> `git stash` + medición → 131-160 ms *sin* B1, 140 ms *con* B1: idéntico).
 
 ---
 

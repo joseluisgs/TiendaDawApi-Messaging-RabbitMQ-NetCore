@@ -14,6 +14,9 @@ using TiendaApi.Api.Repositories.Productos;
 using TiendaApi.Api.Services.Cache;
 using TiendaApi.Api.Services.Productos;
 
+using MassTransit;
+using TiendaApi.Api.Projections;
+using ValidationResult = FluentValidation.Results.ValidationResult;
 namespace TiendaApi.Api.MediatR.Categorias.Commands;
 
 /// <summary>
@@ -26,6 +29,7 @@ public record UpdateCategoriaCommand(long Id, CategoriaRequestDto Dto)
 ///     Handler del comando UpdateCategoriaCommand.
 /// </summary>
 public class UpdateCategoriaCommandHandler(
+    IPublishEndpoint publishEndpoint,
     ICategoriaRepository repository,
     IProductoRepository productos,
     IValidator<CategoriaRequestDto> validator,
@@ -56,6 +60,7 @@ public class UpdateCategoriaCommandHandler(
         categoria.Nombre = request.Dto.Nombre;
         categoria.Descripcion = request.Dto.Descripcion;
         Categoria updated = await repository.UpdateAsync(categoria);
+        await publishEndpoint.Publish(CatalogoProyeccion.De(updated), cancellationToken);
         CategoriaDto dto = updated.ToDto();
 
         // 🎓 Orden correcto: PRIMERO replicar (Publish → sync a Mongo), DESPUÉS invalidar.

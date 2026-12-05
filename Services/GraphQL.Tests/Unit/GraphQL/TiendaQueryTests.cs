@@ -1,14 +1,12 @@
-using System.Net;
 using System.Security.Claims;
 using FluentAssertions;
 using Moq;
-using Refit;
 using TiendaApi.Api.Dtos.Categorias;
 using TiendaApi.Api.Dtos.Common;
 using TiendaApi.Api.Dtos.Pedidos;
 using TiendaApi.Api.Dtos.Productos;
 using TiendaApi.Api.GraphQL.Queries;
-using TiendaApi.Api.Services.Catalog;
+using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Orders;
 
 namespace TiendaApi.Tests.Unit.GraphQL;
@@ -22,26 +20,28 @@ namespace TiendaApi.Tests.Unit.GraphQL;
 public class TiendaQueryTests {
     // Se recrean en [SetUp]: cada test parte de mocks limpios (NUnit reutiliza
     // la instancia del fixture).
-    private Mock<ICatalogApi> _catalog = null!;
+    private Mock<IProyeccionRepository> _proyeccion = null!;
     private Mock<IOrdersApi> _orders = null!;
     private TiendaQuery _query = null!;
 
     [SetUp]
     public void SetUp() {
-        _catalog = new Mock<ICatalogApi>();
+        _proyeccion = new Mock<IProyeccionRepository>();
         _orders = new Mock<IOrdersApi>();
         _query = new TiendaQuery();
 
-        _catalog.Setup(c => c.GetProductosAsync(It.IsAny<int>(), It.IsAny<int>()))
+        _proyeccion.Setup(r => r.GetProductosAsync(It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync(Pagina(new List<ProductoDto> {
                 new(1, "Laptop", "desc", 1299.99m, 10, null,
-                    new CategoriaResumenDto(1, "ElectrÃ³nica"),
+                    new CategoriaResumenDto(1, "Electrónica"),
                     new ProveedorResumenDto("Distribuc01", "Dist"),
                     DateTime.UtcNow, DateTime.UtcNow)
             }));
-        _catalog.Setup(c => c.GetCategoriasAsync(It.IsAny<int>(), It.IsAny<int>()))
+        _proyeccion.Setup(r => r.GetCategoriasAsync(It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync(Pagina(new List<CategoriaDto> {
-                new(1, "ElectrÃ³nica", "dispositivos", DateTime.UtcNow, DateTime.UtcNow)
+                new(1, "Electrónica", "dispositivos", DateTime.UtcNow, DateTime.UtcNow)
             }));
     }
 
@@ -58,55 +58,56 @@ public class TiendaQueryTests {
 
     [Test]
     public async Task GetProductos_DevuelveLosDeLaPrimeraPagina() {
-        IReadOnlyList<ProductoDto> resultado = await _query.GetProductos(_catalog.Object);
+        IReadOnlyList<ProductoDto> resultado = await _query.GetProductos(_proyeccion.Object);
 
         resultado.Should().HaveCount(1);
         resultado[0].Nombre.Should().Be("Laptop");
-        _catalog.Verify(c => c.GetProductosAsync(0, 100), Times.Once,
-            "GraphQL pide la primera pÃ¡gina completa, sin filtros");
+        _proyeccion.Verify(r => r.GetProductosAsync(0, 100, It.IsAny<CancellationToken>()), Times.Once,
+            "GraphQL pide la primera página completa, sin filtros");
     }
 
     [Test]
     public async Task GetProducto_Existente_DevuelveElDto() {
-        _catalog.Setup(c => c.GetProductoAsync(1))
+        _proyeccion.Setup(r => r.GetProductoAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProductoDto(1, "Laptop", "d", 10m, 5, null,
-                new CategoriaResumenDto(1, "ElectrÃ³nica"), null,
+                new CategoriaResumenDto(1, "Electrónica"), null,
                 DateTime.UtcNow, DateTime.UtcNow));
 
-        ProductoDto? resultado = await _query.GetProducto(1, _catalog.Object);
+        ProductoDto? resultado = await _query.GetProducto(1, _proyeccion.Object);
 
         resultado.Should().NotBeNull();
         resultado!.Id.Should().Be(1);
     }
 
     [Test]
-    public async Task GetProducto_CatalogResponde404_DevuelveNull() {
-        // GraphQL devuelve null (no error) cuando el recurso no existe.
-        _catalog.Setup(c => c.GetProductoAsync(999999))
-            .ThrowsAsync(await ApiExceptionCon(HttpStatusCode.NotFound));
+    public async Task GetProducto_NoEstaEnLaProyeccion_DevuelveNull() {
+        // Fase B: ya no hay 404 que mapear — lo que no está en la copia local
+        // (inexistente o borrado lógicamente) simplemente no existe para GraphQL.
+        _proyeccion.Setup(r => r.GetProductoAsync(999999, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProductoDto?)null);
 
-        ProductoDto? resultado = await _query.GetProducto(999999, _catalog.Object);
+        ProductoDto? resultado = await _query.GetProducto(999999, _proyeccion.Object);
 
         resultado.Should().BeNull();
     }
 
     [Test]
     public async Task GetProductosPaged_ConvierteABase1() {
-        // GraphQL expone base 1; la API REST trabaja con base 0.
-        await _query.GetProductosPaged(_catalog.Object, 3, 25);
+        // GraphQL expone base 1; la proyección trabaja con base 0.
+        await _query.GetProductosPaged(_proyeccion.Object, 3, 25);
 
-        _catalog.Verify(c => c.GetProductosAsync(2, 25), Times.Once,
-            "page=3 en GraphQL = page=2 en la API");
+        _proyeccion.Verify(r => r.GetProductosAsync(2, 25, It.IsAny<CancellationToken>()), Times.Once,
+            "page=3 en GraphQL = page=2 en la proyección");
     }
 
     [Test]
     public async Task GetCategoria_Existente_DevuelveElDto() {
-        _catalog.Setup(c => c.GetCategoriaAsync(1))
-            .ReturnsAsync(new CategoriaDto(1, "ElectrÃ³nica", "d", DateTime.UtcNow, DateTime.UtcNow));
+        _proyeccion.Setup(r => r.GetCategoriaAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CategoriaDto(1, "Electrónica", "d", DateTime.UtcNow, DateTime.UtcNow));
 
-        CategoriaDto? resultado = await _query.GetCategoria(1, _catalog.Object);
+        CategoriaDto? resultado = await _query.GetCategoria(1, _proyeccion.Object);
 
-        resultado!.Nombre.Should().Be("ElectrÃ³nica");
+        resultado!.Nombre.Should().Be("Electrónica");
     }
 
     // â”€â”€ pedidos â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -174,14 +175,5 @@ public class TiendaQueryTests {
         } catch (GraphQLException ex) {
             return ex;
         }
-    }
-
-    /// <summary>ExcepciÃ³n Refit con el status indicado.</summary>
-    private static async Task<ApiException> ApiExceptionCon(HttpStatusCode status) {
-        return await ApiException.Create(
-            new HttpRequestMessage(HttpMethod.Get, "http://catalog"),
-            HttpMethod.Get,
-            new HttpResponseMessage(status),
-            new RefitSettings());
     }
 }
