@@ -397,7 +397,14 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-statistics
     environment:
-      <<: *jwt
+      # Fase B · B3: statistics ya tiene copia propia de catalog (statistics_db)
+      # y escucha el bus para recibirla en su cola estadisticas-proyeccion.
+      <<: [*jwt, *messaging]
+      ConnectionStrings__DefaultConnection: Host=postgres;Database=statistics_db;Username=${POSTGRES_USER:-admin};Password=${POSTGRES_PASSWORD:-admin123}
+    depends_on:
+      postgres: { condition: service_healthy }
+      catalog: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
 
   backup:
     <<: *dotnet

@@ -28,7 +28,7 @@ operación principal sigue funcionando y **ningún aviso se pierde**.
 | Transacción única (negocio + mensaje en un solo commit) | ✅ en catalog, identity y orders |
 | Tests | ✅ **808** (unit + integración con Testcontainers, incl. contenedor RabbitMQ) |
 | Suites E2E | ✅ 4 canales (Automation, Newman, Bruno local, Bruno Docker) |
-| **Fase B · proyecciones** | ✅ **GraphQL completo**: lee de `graphql_db` productos, categorías **y pedidos** (backfill por rutas internas + `ConcurrentMessageLimit=1` para no perder el orden); statistics y backup pendientes (B3/B4) |
+| **Fase B · proyecciones** | 🟡 **B3 hecho, B4 pendiente**: GraphQL lee de `graphql_db` productos, categorías **y pedidos**; **statistics lee de `statistics_db`** su catálogo (cola `estadisticas-proyeccion`, backfill con ruta interna de proveedores — ver [39 §39.13.3](doc/39-mensajeria-rabbitmq-masstransit.md)); pedidos/usuarios de statistics y **backup (B4)** pendientes |
 
 Las lecturas síncronas (queries) y el gateway **siguen en REST**: no cambia la
 API pública ni las suites E2E. El criterio es simple — *si hace falta la
@@ -79,6 +79,11 @@ flowchart LR
 | `EnviarEmail` | identity, catalog, orders | **email** | Encola el aviso en el `Channel` → SMTP en segundo plano |
 | `BorrarArchivo` | catalog | **storage** | Borra la imagen de producto (idempotente) |
 | `RegistrarPrecioHistorico` | catalog | **historical** | Escribe el punto de precio en las series de Cassandra |
+
+> **Fase B** añade los contratos `Proyectar{Producto,Categoria,Proveedor,Pedido}`
+> (*event-carried state transfer*): publican catalog u orders y consumen
+> **graphql** y **statistics**, **una cola por servicio** sobre el mismo
+> exchange. Detalle en [39 §39.13](doc/39-mensajeria-rabbitmq-masstransit.md).
 
 **Por qué el bloque verde (`Outbox`) es lo importante**: el mensaje se escribe
 **dentro de la misma transacción que el negocio**. Si RabbitMQ está caído, la

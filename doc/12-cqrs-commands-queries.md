@@ -23,8 +23,11 @@
 
 > **En la arquitectura de microservicios:** el CQRS vive **dentro** de cada
 > servicio. `catalog` conserva el patrón completo (commands PostgreSQL → read
-> model MongoDB); los servicios sin BD (statistics, backup, graphql) no tienen
-> CQRS propio: agregan por Refit. Ver [35 §35.6](35-arquitectura-microservicios.md).
+> model MongoDB); `backup` no tiene BD (agrega por Refit) y `statistics` +
+> `graphql` mantienen **proyecciones de lectura** propias desde la Fase B (no
+> CQRS propio: copias alimentadas por eventos). Ver
+> [35 §35.6](35-arquitectura-microservicios.md) y
+> [39 §39.13](39-mensajeria-rabbitmq-masstransit.md).
 
 ## 12.1. El Problema: Un Servicio que Hace de Todo
 

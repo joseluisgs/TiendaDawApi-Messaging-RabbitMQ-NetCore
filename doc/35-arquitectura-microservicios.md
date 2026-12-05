@@ -56,9 +56,9 @@ flowchart TD
         STO["storage :5102<br/>imágenes"]
         HIST["historical :5103<br/>histórico + feed"]
         MAIL["email :5104<br/>cola SMTP"]
-        EST["statistics :5107<br/>9 vistas (sin BD)"]
+        EST["statistics :5107<br/>9 vistas (statistics_db)"]
         BKP["backup :5108<br/>export/import (sin BD)"]
-        GQL["graphql :5109<br/>BFF (sin BD)"]
+        GQL["graphql :5109<br/>BFF (graphql_db)"]
     end
 
     subgraph DATA["Almacenamiento (una BD por dueño)"]
@@ -69,6 +69,8 @@ flowchart TD
         CA[("Cassandra<br/>keyspace historical<br/>TTL 180 días")]
         RD[("Redis<br/>caché con prefijos")]
         FS[("Ficheros<br/>uploads/")]
+        PG3[("PostgreSQL<br/>graphql_db<br/>(proyección Fase B)")]
+        PG4[("PostgreSQL<br/>statistics_db<br/>(proyección Fase B)")]
     end
 
     B -->|REST| G
@@ -91,6 +93,8 @@ flowchart TD
     ORD --> MG2
     HIST --> CA
     STO --> FS
+    GQL --> PG3
+    EST --> PG4
 
     style GW fill:#2980b9,color:#fff
     style ID fill:#16a085,color:#fff
@@ -128,9 +132,9 @@ flowchart TD
 | **orders** | Pedidos (admin y `/me`), estados, hub SignalR de pedidos | `/api/v1/pedidos/*` | MongoDB `orders_db` | 5106 |
 | **historical** | Histórico de precios y feed (TTL 180 días); lo consumen catalog e identity por Refit | (interno) | Cassandra | 5103 |
 | **email** | Cola de envío de emails (bienvenida, pedidos, producto creado, reportes) | (interno) | — (SMTP) | 5104 |
-| **statistics** | Las 9 consultas de estadísticas, **sin BD**: agrega por Refit | `/api/v1/estadisticas/*` | — | 5107 |
+| **statistics** | Las 9 consultas de estadísticas: catálogo desde su proyección (Fase B), el resto por Refit | `/api/v1/estadisticas/*` | PostgreSQL `statistics_db` (proyección de catalog) + Refit (orders, identity, historical) | 5107 |
 | **backup** | Export/import/formatos, **sin BD**: pide a catalog que escriba | `/api/v1/backup/*` | — | 5108 |
-| **graphql** | BFF: mismas queries/mutations del monolito, consume por Refit | `/graphql` | — | 5109 |
+| **graphql** | BFF: mismas queries/mutations del monolito; lee sus copias (Fase B) y muta a los dueños por Refit | `/graphql` | PostgreSQL `graphql_db` (proyección de catalog y orders) | 5109 |
 | **storage** | Imágenes subidas (dueño de los ficheros) | `/storage/*`, `/images/*` | Ficheros `uploads/` | 5102 |
 
 > **Por qué catalog es una sola pieza**: producto, categoría y proveedor tienen

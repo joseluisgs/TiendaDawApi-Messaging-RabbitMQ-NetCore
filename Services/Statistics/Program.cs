@@ -5,6 +5,7 @@ using Serilog.Events;
 using Serilog.Extensions.Hosting;
 using Serilog.Sinks.SystemConsole.Themes;
 using TiendaApi.Api.Infrastructures;
+using TiendaApi.Api.Projections;
 
 // ?? Salida por pantalla igual que el monolito (patrón SerilogConfig): consola
 // con template legible y filtros para que el mensaje del servicio no se pierda
@@ -47,8 +48,8 @@ try {
     // (BuildingBlocks/Jwt → sección "Jwt" idéntica a la de identity).
     builder.Services.AddJwtAuthentication(builder.Configuration);
 
-    // ?? SIN BASE DE DATOS (R5): statistics solo agrega lo que pide por Refit
-    // a catalog, identity, orders e historical.
+    // ?? SIN BASE DE DATOS DE DOMINIO (R5): statistics agrega lo que pide por
+    // Refit… y desde la Fase B (B3) proyecta el catálogo en statistics_db.
     builder.Services.AddServices(builder.Configuration);
 
     // Caché HTTP (OutputCache + Age) — solo endpoints con [OutputCache].
@@ -58,6 +59,11 @@ try {
     builder.Services.AddHealthChecks(builder.Environment);
 
     WebApplication app = builder.Build();
+
+    // Fase B · B3 — BD de proyecciones (statistics_db): se crea si falta y, si
+    // está vacía, se importa una instantánea de catalog una sola vez para que
+    // las vistas respondan igual que siempre desde el primer arranque.
+    await app.InitializeProyeccionAsync(app.Environment.IsDevelopment());
 
     // Swagger solo en desarrollo (el servicio es privado: solo detrás del gateway).
     if (app.Environment.IsDevelopment()) {
@@ -79,12 +85,13 @@ try {
     app.MapControllers();
 
     Log.Information("=================================================================");
-    Log.Information("statistics-service · 9 vistas agregadas (sin BD)");
+    Log.Information("statistics-service · 9 vistas agregadas (statistics_db)");
     Log.Information("=================================================================");
     Log.Information("URL:      {Urls}", builder.Configuration["Urls"]);
     Log.Information("PUBLICO:  /api/v1/estadisticas (ADMIN)");
-    Log.Information("BD:       ninguna — agrega al vuelo por Refit");
-    Log.Information("REFIT:    catalog · identity · orders · historical (Task.WhenAll)");
+    Log.Information("BD:       statistics_db — proyección de catalog (Fase B · B3)");
+    Log.Information("REFIT:    identity (usuarios) · orders (pedidos) · historical");
+    Log.Information("BUS:      escucha Proyectar{Producto,Categoria,Proveedor} en statistics_db");
     Log.Information("=================================================================");
 
     app.Run();
