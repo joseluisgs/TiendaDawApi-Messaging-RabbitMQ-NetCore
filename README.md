@@ -6,7 +6,7 @@
 [![ASP.NET Core](https://img.shields.io/badge/ASP.NET%20Core-10-blue)](https://dotnet.microsoft.com/en-us/apps/aspnet)
 [![C#](https://img.shields.io/badge/C%23-14-blue)](https://docs.microsoft.com/en-us/dotnet/csharp/)
 [![EF Core](https://img.shields.io/badge/EF%20Core-10-blue)](https://learn.microsoft.com/en-us/ef/core/)
-[![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4-management--alpine-orange)](https://www.rabbitmq.com/)
+[![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4--management--alpine-orange)](https://www.rabbitmq.com/)
 [![MassTransit](https://img.shields.io/badge/MassTransit-8.5.11-blue)](https://masstransit.io/)
 [![YARP](https://img.shields.io/badge/API%20Gateway-YARP-blue)](https://microsoft.github.io/reverse-proxy/)
 [![OAuth2](https://img.shields.io/badge/OAuth%202.0-Google%20%7C%20GitHub%20%7C%20Microsoft-blue)](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/social/)
