@@ -19,7 +19,7 @@
 
 | Canal | Para qué | Ejemplos |
 | --- | --- | --- |
-| **REST con Refit** | **Toda** la comunicación entre servicios: validaciones, lecturas agregadas, export/import, histórico, emails | orders → catalog (nombre/precio/stock); backup → catalog (importación); statistics → todos |
+| **REST con Refit** | **Toda** la comunicación entre servicios: validaciones, lecturas agregadas, export/import, histórico, emails | orders → catalog (nombre/precio/stock); backup → catalog (importación); graphql → dueños (mutaciones); statistics → backfill de arranque |
 | **SignalR** | **Solo hacia el navegador**: tiempo real de negocio | hubs `productos` (en catalog) y `pedidos` (en orders) — el **gateway hace de proxy** |
 
 > **Por qué no SignalR entre servicios**: es transporte de tiempo real para
@@ -76,15 +76,11 @@ flowchart LR
     ORD["orders"] -->|"nombre / precio / stock<br/>y descuento atómico"| CAT["catalog"]
     ORD -->|"valida usuario"| ID["identity"]
     ORD -.->|"5 avisos de pedido · **bus**"| MAIL["email"]
-    EST["statistics"] --> CAT
-    EST --> ID
-    EST --> ORD
-    EST --> HIST["historical"]
     BKP["backup"] -->|"export lee · import escribe<br/>vía el dueño"| CAT
     GQL["graphql"] --> CAT
     GQL --> ID
     GQL --> ORD
-    GQL --> HIST
+    GQL --> HIST["historical"]
     CAT -->|"serie de precios · feed de vistas (Refit)"| HIST
     CAT -.->|"puntos de precio · **bus**"| HIST
     CAT -.->|"producto creado · reporte · **bus**"| MAIL
@@ -92,6 +88,7 @@ flowchart LR
     CAT -.->|"borra imagen · **bus**"| STO
     ID -->|"me/feed"| HIST
     ID -.->|"email de bienvenida · **bus**"| MAIL
+    HIST -.->|"puntos de precio · **bus**"| EST["statistics"]
 
     style CAT fill:#e67e22,color:#fff
     style ORD fill:#9b59b6,color:#fff
@@ -100,8 +97,11 @@ flowchart LR
 ```
 
 **Lectura**: `catalog` es el nodo más consultado (es el dueño del catálogo);
-`statistics` y `graphql` son **agregadores puros** (leen a todos);
-`email` y `historical` son **hojas**: nadie depende de ellos para una respuesta.
+`graphql` y `statistics` son **agregadores**: leen sus **propias copias** (Fase
+B) y ya no hacen lecturas REST en runtime — `graphql` solo llama a los dueños
+para **mutar** y `statistics` usa sus clients Refit **únicamente en el
+backfill** de arranque (4 flechas que este mapa ya no dibuja). `email` y
+`historical` son **hojas**: nadie depende de ellos para una respuesta.
 
 **Los trazos discontinuos son el bus** (RabbitMQ + MassTransit): los avisos
 —bienvenida, pedido, producto, borrado de imagen y puntos de precio— **no son

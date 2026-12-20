@@ -622,8 +622,9 @@ flowchart LR
 ```
 
 *La figura muestra el primer agregador (graphql, B1); la familia creció hasta
-tres: statistics (B3, con pedidos y usuarios en B4b) y backup (B4) reciben los
-mismos eventos en sus PROPIAS colas — ver §39.13.3, §39.13.4 y §39.13.5.*
+tres: statistics (B3, con pedidos y usuarios en B4b y precios en §39.13.6) y
+backup (B4) reciben los mismos eventos en sus PROPIAS colas — ver §39.13.3,
+§39.13.4, §39.13.5 y §39.13.6.*
 
 | Pieza | Dónde vive | Qué hace |
 | --- | --- | --- |
@@ -924,7 +925,7 @@ de B1/B2/B3.
 | Campos de la copia | completa (sirve queries) | completa (FKs en cascada) | *lean* (los que calcula) | **completa** (los que exporta) |
 | Borrados en el backfill | sí | sí | solo contador | **sí, en las 3 entidades** |
 | Serial (`ConcurrentMessageLimit=1`) | ✅ | ✅ | ✅ | ✅ |
-| Sigue por Refit | mutaciones | mutaciones | pedidos/usuarios/histórico | **import** |
+| Sigue por Refit | mutaciones | mutaciones | **nada en runtime** (solo backfill) | **import** |
 
 ### 39.13.5. B4b: statistics deja de preguntar por pedidos y usuarios
 
@@ -996,6 +997,83 @@ de Refit, así que los números de las 9 vistas salen idénticos. Y una limpieza
 de fondo: desaparecen del servicio los `Mapear` de pedidos, el bucle de
 paginación de usuarios y los dos clients Refit — que quedan vivos **solo**
 para el backfill, igual que `ICatalogApi` en B3.
+
+### 39.13.6. El histórico de precios: el último Refit de statistics
+
+Con pedidos y usuarios migrados, le quedaba a `statistics` **una sola lectura
+Remota**: la serie de precios de un producto, que pedía a historical en cada
+consulta de la vista `precios`. Este slice la cierra — y con él, **statistics
+ya no llama a nadie en tiempo de ejecución**: sus cuatro clients Refit viven
+únicamente para los backfills de arranque.
+
+```mermaid
+flowchart LR
+    subgraph hst["historical · dueño de la serie"]
+        BUS["RegistrarPrecioHistorico<br/>(consumidor del bus)"]
+        API["POST /internal/historial/precios<br/>(dual-write)"]
+        SVC["HistorialService<br/>UNA sola funnel"]
+        CASS[("Cassandra<br/>serie por producto")]
+        BUS --> SVC
+        API --> SVC
+        SVC --> CASS
+        SVC -->|"ProyectarPrecio<br/>(NUEVO: historical publica)"| B["RabbitMQ"]
+    end
+
+    subgraph st["statistics"]
+        Q["cola<br/>estadisticas-proyeccion"]
+        C["Estadisticas<br/>ProyeccionConsumer"]
+        DB[("statistics_db<br/>+ precios_proyeccion<br/>(append por producto)")]
+        Q --> C --> DB
+        VIEW["vista precios<br/>GET /estadisticas/precios"] --> DB
+    end
+
+    B --> Q
+
+    style B fill:#e67e22,color:#fff
+    style DB fill:#27ae60,color:#fff
+    style SVC fill:#34495e,color:#fff
+```
+
+**Historical se estrena como publicador — y con un matiz nuevo: es un APPEND.**
+Todos los contratos anteriores eran *upsert por clave* (el estado completo de
+una entidad); `ProyectarPrecio` es **una fila nueva en una serie**. La clave
+del punto es **(ProductoId, Fecha)** y ese par se convierte en la clave
+compuesta de `precios_proyeccion`: un mensaje repetido choca contra la clave y
+el consumidor lo descarta — la idempotencia del append vive en la BD, no en la
+lógica. (La cola ya iba serial con `ConcurrentMessageLimit = 1`, así que ni
+siquiera hay carrera entre comprobar e insertar.)
+
+| Pieza | Decisión | Por qué |
+| --- | --- | --- |
+| **Dónde se publica** | `HistorialService.RegistrarPrecioAsync` — la ÚNICA funnel por la que pasan el consumer del bus y la ruta interna de dual-write | Un solo punto de publicación cubre los dos caminos de escritura |
+| **Quién genera la `Fecha`** | El servicio, ANTES de escribir | La misma fecha se guarda en Cassandra y viaja en el mensaje: las claves de fuente y copia coinciden exactamente |
+| **¿Y si falla el publish?** | Mejor esfuerzo, con su propio `try/catch` | historical es el único dueño **sin BD relacional** (Cassandra no tiene outbox en MassTransit): no existe transacción posible entre la serie y el mensaje. Misma filosofía degradada que todo lo demás aquí — la copia queda stale hasta el siguiente punto |
+| **¿Y si falla el store?** | **NO se publica** | La copia nunca debe tener un punto que la fuente no tenga |
+
+> 🎓 **El orden importa**: guardar → publicar. Al revés, un broker caído haría
+> que la copia tuviera puntos fantasma; así, el peor caso es la copia
+> *retrasada*, nunca *adelantada*.
+
+**Backfill por ventanas (sin tocar el contrato del dueño).** La ruta interna
+de serie limita cada consulta a **200 puntos** — el mismo techo que usa la
+vista. Para importar la serie COMPLETA se pide de más reciente a más antiguo
+moviendo `hasta` un tick por debajo del punto más antiguo de cada ventana
+hasta agotarla; reanudable **por producto** (si un producto ya tiene puntos,
+se salta). Copia exacta sin ampliar el límite del dueño ni crear rutas nuevas.
+
+**Estado final de la Fase B en statistics:**
+
+| Lectura | Antes | Ahora |
+| --- | --- | --- |
+| Catálogo (productos/categorías/proveedores) | Refit por vista (B3) | `statistics_db` |
+| Pedidos | Refit por vista (B4b) | `statistics_db` |
+| Usuarios | Refit paginado (B4b) | `statistics_db` |
+| Serie de precios | Refit por consulta | `statistics_db` (append) |
+| **En runtime** | 4 clients Refit | **0 — nada se llama** |
+
+Los cuatro clients Refit (`ICatalogApi`, `IOrdersApi`, `IUsersApi`,
+`IHistorialApi`) quedan vivos **solo** para los backfills de arranque — mismo
+criterio de siempre: leer sin preguntar; el Refit solo para la instantánea.
 
 ---
 

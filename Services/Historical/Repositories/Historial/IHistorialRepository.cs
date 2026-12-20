@@ -47,8 +47,13 @@ public interface IHistorialRepository {
     /// </summary>
     /// <param name="productoId">Producto.</param>
     /// <param name="precio">Precio nuevo.</param>
+    /// <param name="fecha">
+    ///     Instante del punto (UTC). Lo genera el SERVICIO para poder publicar el
+    ///     MISMO valor en <c>ProyectarPrecio</c> (Fase B): la clave de la copia
+    ///     (ProductoId, Fecha) debe ser idéntica a la de Cassandra.
+    /// </param>
     /// <returns>Tarea asíncrona.</returns>
-    Task RegistrarPrecioAsync(long productoId, decimal precio);
+    Task RegistrarPrecioAsync(long productoId, decimal precio, DateTime fecha);
 
     /// <summary>
     ///     Escritura de actividad (Q-B): registra la vista de un producto

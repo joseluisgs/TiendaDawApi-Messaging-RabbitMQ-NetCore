@@ -18,11 +18,11 @@ namespace TiendaApi.Api.Infrastructures;
 ///     Registra los servicios de <b>statistics</b> y sus conexiones con otros microservicios.
 ///     🎓 Historia de statistics en la serie: nació SIN base de datos (R5) y
 ///     TODO lo preguntaba por Refit. La Fase B le añade <c>statistics_db</c>
-///     con sus COPIAS de lectura: catálogo (B3) y pedidos + usuarios (B4 ·
-///     slice pedidos y usuarios). Los clients Refit que quedan (catalog,
-///     orders, identity) ya solo se usan para el <b>backfill</b> de arranque;
-///     el histórico de precios sigue yendo a historical en cada consulta (no
-///     publica eventos).
+///     con sus COPIAS de lectura: catálogo (B3), pedidos + usuarios (B4) y
+///     series de precios (slice del histórico). <b>statistics ya no llama a
+///     nadie en tiempo de ejecución</b>: los clients Refit que quedan
+///     (catalog, orders, identity, historical) solo se usan para el
+///     <b>backfill</b> de arranque.
 /// </summary>
 public static class ServicesConfig {
     /// <summary>
