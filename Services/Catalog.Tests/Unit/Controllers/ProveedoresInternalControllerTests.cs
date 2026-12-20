@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Moq;
 using TiendaApi.Api.Controllers;
+using TiendaApi.Api.Dtos.Common;
 using TiendaApi.Api.Dtos.Proveedores;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Services.Proveedores;
@@ -61,5 +62,31 @@ public class ProveedoresInternalControllerTests {
         // próximo arranque), no un error: la instantánea es tolerante.
         result.Value.Should().BeEmpty();
         result.Result.Should().BeNull();
+    }
+
+    [Test]
+    public async Task GetSnapshot_ConIsDeleted_DevuelveSoloLosBorrados() {
+        // B4: el export de backup con incluirBorrados necesita los borrados y
+        // el listado público exige ADMIN — la rama isDeleted replica aquí el
+        // filtro del dueño (IgnoreQueryFilters), recorriendo sus páginas.
+        _service.Setup(s => s.FindAllPagedAsync(It.IsAny<ProveedorFilterDto>()))
+            .ReturnsAsync(Result.Success<PagedResult<ProveedorDto>, DomainError>(
+                new PagedResult<ProveedorDto> {
+                    Items = [new ProveedorDto("Borrado01", "Borrado", null, null,
+                        DateTime.UtcNow, DateTime.UtcNow)],
+                    TotalCount = 1,
+                    Page = 1,
+                    PageSize = 100
+                }));
+
+        ActionResult<List<ProveedorDto>> result = await _controller.GetSnapshot(isDeleted: true);
+
+        result.Result.Should().BeNull();
+        result.Value.Should().ContainSingle()
+            .Which.Codigo.Should().Be("Borrado01");
+        _service.Verify(s => s.FindAllPagedAsync(
+                It.Is<ProveedorFilterDto>(f => f.IsDeleted == true)),
+            Times.Once, "el filtro lo pide el snapshot, no el cliente");
+        _service.Verify(s => s.FindAllAsync(), Times.Never, "con isDeleted no pasa por la ruta de visibles");
     }
 }

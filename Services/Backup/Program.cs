@@ -5,6 +5,7 @@ using Serilog.Events;
 using Serilog.Extensions.Hosting;
 using Serilog.Sinks.SystemConsole.Themes;
 using TiendaApi.Api.Infrastructures;
+using TiendaApi.Api.Projections;
 
 // ?? Salida por pantalla igual que el monolito (patrón SerilogConfig): consola
 // con template legible y filtros para que el mensaje del servicio no se pierda
@@ -45,7 +46,7 @@ try {
     // ?? R6 — doble validación JWT: el MISMO código que los demás servicios.
     builder.Services.AddJwtAuthentication(builder.Configuration);
 
-    // ?? SIN BASE DE DATOS (R5): backup solo orquesta — lee y escribe en catalog.
+    // ?? El export lee su propia copia (Fase B · B4); el import escribe en catalog.
     builder.Services.AddServices(builder.Configuration);
 
     // Caché HTTP (OutputCache + Age) — solo endpoints con [OutputCache].
@@ -55,6 +56,11 @@ try {
     builder.Services.AddHealthChecks(builder.Environment);
 
     WebApplication app = builder.Build();
+
+    // Fase B · B4 — BD de proyecciones (backup_db): se crea si falta y, si
+    // está vacía, se importa la instantánea de catalog (backfill). No bloquea
+    // el arranque si catalog no responde: se reintenta en el próximo reinicio.
+    await app.InitializeProyeccionAsync(app.Environment.IsDevelopment());
 
     // Swagger solo en desarrollo (el servicio es privado: solo detrás del gateway).
     if (app.Environment.IsDevelopment()) {
@@ -76,12 +82,13 @@ try {
     app.MapControllers();
 
     Log.Information("=================================================================");
-    Log.Information("backup-service · Export/import (zip, json, csv) sin BD");
+    Log.Information("backup-service · Export/import (zip, json, csv)");
     Log.Information("=================================================================");
     Log.Information("URL:      {Urls}", builder.Configuration["Urls"]);
     Log.Information("PUBLICO:  /api/v1/backup/{export|import|formatos} (ADMIN)");
-    Log.Information("BD:       ninguna — lee y escribe en catalog por Refit");
-    Log.Information("REFIT:    catalog (rutas públicas + endpoints internos de import)");
+    Log.Information("BD:       backup_db — proyección de catalog (Fase B · B4)");
+    Log.Information("REFIT:    catalog (backfill + endpoints internos de import)");
+    Log.Information("BUS:      escucha Proyectar{Producto,Categoria,Proveedor} en backup_db");
     Log.Information("=================================================================");
 
     app.Run();

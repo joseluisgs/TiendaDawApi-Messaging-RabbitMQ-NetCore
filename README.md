@@ -28,7 +28,7 @@ operación principal sigue funcionando y **ningún aviso se pierde**.
 | Transacción única (negocio + mensaje en un solo commit) | ✅ en catalog, identity y orders |
 | Tests | ✅ **808** (unit + integración con Testcontainers, incl. contenedor RabbitMQ) |
 | Suites E2E | ✅ 4 canales (Automation, Newman, Bruno local, Bruno Docker) |
-| **Fase B · proyecciones** | 🟡 **B3 hecho, B4 pendiente**: GraphQL lee de `graphql_db` productos, categorías **y pedidos**; **statistics lee de `statistics_db`** su catálogo (cola `estadisticas-proyeccion`, backfill con ruta interna de proveedores — ver [39 §39.13.3](doc/39-mensajeria-rabbitmq-masstransit.md)); pedidos/usuarios de statistics y **backup (B4)** pendientes |
+| **Fase B · proyecciones** | ✅ **COMPLETA**: GraphQL lee de `graphql_db` productos, categorías **y pedidos**; **statistics** lee de `statistics_db` su catálogo; **backup** exporta desde `backup_db` (el import sigue escribiendo en catalog). Cuatro colas de proyección, cuatro backfills reanudables — ver [39 §39.13](doc/39-mensajeria-rabbitmq-masstransit.md). Queda un slice posterior de statistics (pedidos/usuarios) |
 
 Las lecturas síncronas (queries) y el gateway **siguen en REST**: no cambia la
 API pública ni las suites E2E. El criterio es simple — *si hace falta la

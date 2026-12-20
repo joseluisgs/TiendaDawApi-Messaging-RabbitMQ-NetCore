@@ -11,7 +11,10 @@
 > así que se documentan una sola vez. Aquí solo se conservan los documentos
 > específicos de esta arquitectura (ver [35 · Arquitectura](35-arquitectura-microservicios.md)).
 
-> **En la arquitectura de microservicios:** el backup es ahora un **microservicio
-> sin BD** (`Services/Backup`): el export lee por las rutas públicas de catalog y
-> el import escribe en sus endpoints internos. Mismos formatos, `dryRun` y reglas
-> que aquí. Ver [35 §35.3](35-arquitectura-microservicios.md).
+> **En la arquitectura de microservicios:** el backup es un **microservicio**
+> (`Services/Backup`) que desde la Fase B (B4) **exporta desde su propia copia**
+> (`backup_db`, alimentada por los eventos de catalog) en vez de recorrer las
+> rutas públicas en cada descarga; el **import** sigue escribiendo en los
+> endpoints internos de catalog (el dueño valida y hace el upsert). Mismos
+> formatos, `dryRun` y reglas que aquí. Ver [35 §35.3](35-arquitectura-microservicios.md)
+> y [39 §39.13.4](39-mensajeria-rabbitmq-masstransit.md).
