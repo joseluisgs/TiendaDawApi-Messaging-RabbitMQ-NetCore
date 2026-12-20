@@ -6,68 +6,54 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Refit;
 using TiendaApi.Api.Dtos.Backup;
-using TiendaApi.Api.Dtos.Categorias;
-using TiendaApi.Api.Dtos.Common;
-using TiendaApi.Api.Dtos.Productos;
-using TiendaApi.Api.Dtos.Proveedores;
 using TiendaApi.Api.Errors;
+using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Backup;
 using TiendaApi.Api.Services.Catalog;
 
 namespace TiendaApi.Tests.Unit.Services.Backup;
 
 /// <summary>
-///     Tests del servicio de backup con el client Refit de catalog mockeado.
+///     Tests del servicio de backup.
 ///     🎓 en el monolito el servicio escribía en sus
-///     propios repositorios; aquí solo orquesta — lee por las rutas públicas y
-///     escribe en los endpoints internos de catalog, traduciendo su código de
-///     respuesta al informe (201 creado · 200 actualizado · 204 sin cambios · 400 error).
+///     propios repositorios; aquí solo orquesta — el <b>export</b> lee desde la
+///     Fase B (B4) la proyección local (mockeada aquí) y el <b>import</b> escribe
+///     en los endpoints internos de catalog, traduciendo su código de respuesta
+///     al informe (201 creado · 200 actualizado · 204 sin cambios · 400 error).
 /// </summary>
 public class BackupServiceTests {
     // Se recrean en [SetUp]: cada test parte de mocks limpios (NUnit reutiliza
     // la instancia del fixture).
     private Mock<ICatalogApi> _catalog = null!;
+    private Mock<IProyeccionRepository> _proyeccion = null!;
     private BackupService _service = null!;
 
     [SetUp]
     public void SetUp() {
         _catalog = new Mock<ICatalogApi>();
-        _service = new BackupService(_catalog.Object, NullLogger<BackupService>.Instance);
+        _proyeccion = new Mock<IProyeccionRepository>();
+        _service = new BackupService(_proyeccion.Object, _catalog.Object,
+            NullLogger<BackupService>.Instance);
 
-        // Catálogos por defecto: página 0 con todo y página 1 vacía.
-        _catalog.Setup(c => c.GetCategoriasAsync(It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync(Pagina(Categorias(), 0));
-        _catalog.Setup(c => c.GetProveedoresAsync(It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync(Pagina(Proveedores(), 0));
-        _catalog.Setup(c => c.GetProductosAsync(It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync(Pagina(Productos(), 0));
+        // Catálogos por defecto desde la proyección local (los tres activos).
+        _proyeccion.Setup(p => p.GetCatalogosAsync(It.IsAny<bool>()))
+            .ReturnsAsync(new CatalogoProyecciones(Categorias(), Proveedores(), Productos()));
     }
 
-    /// <summary>Página con todo en la 0 y vacía en las demás (corta el bucle).</summary>
-    private static PagedResult<T> Pagina<T>(List<T> items, int pagina) {
-        return new PagedResult<T> {
-            Items = pagina == 0 ? items : Enumerable.Empty<T>(),
-            TotalCount = items.Count,
-            Page = pagina + 1,
-            PageSize = 100
-        };
+    private static List<BackupCategoriaDto> Categorias() {
+        return [new(1, "Electrónica", "Dispositivos", false, DateTime.UtcNow, DateTime.UtcNow)];
     }
 
-    private static List<CategoriaDto> Categorias() {
-        return [new(1, "Electrónica", "Dispositivos", DateTime.UtcNow, DateTime.UtcNow)];
-    }
-
-    private static List<ProveedorDto> Proveedores() {
+    private static List<BackupProveedorDto> Proveedores() {
         return [
-            new("Distribuc01", "Distribuciones DAW", "General", "pedidos@t.example", DateTime.UtcNow, DateTime.UtcNow)
+            new("Distribuc01", "Distribuciones DAW", "General", "pedidos@t.example", false,
+                DateTime.UtcNow, DateTime.UtcNow)
         ];
     }
 
-    private static List<ProductoDto> Productos() {
+    private static List<BackupProductoDto> Productos() {
         return [
-            new(1, "Laptop", "Alto rendimiento", 1299.99m, 10, null,
-                new CategoriaResumenDto(1, "Electrónica", "Dispositivos"),
-                new ProveedorResumenDto("Distribuc01", "Distribuciones DAW", "General"),
+            new(1, "Laptop", "Alto rendimiento", 1299.99m, 10, null, 1, "Distribuc01", false,
                 DateTime.UtcNow, DateTime.UtcNow)
         ];
     }
@@ -148,6 +134,34 @@ public class BackupServiceTests {
         csv.Should().StartWith("id,nombre,descripcion,precio,stock,imagen,categoriaId",
             "el CSV lleva la cabecera con las claves foráneas planas");
         csv.Should().Contain("Laptop");
+    }
+
+    [Test]
+    public async Task Exportar_IncluirBorrados_MarcaElIsDeletedReal() {
+        // Hallazgo medido en B4: los DTOs públicos de catalog NO traían
+        // isDeleted, así que el export anterior escribía SIEMPRE false — un
+        // backup con borrados los reinsertaba como activos. La proyección sí
+        // lo guarda (llega en el evento) y el export ahora lo respeta.
+        _proyeccion.Setup(p => p.GetCatalogosAsync(true))
+            .ReturnsAsync(new CatalogoProyecciones(
+            [
+                new BackupCategoriaDto(1, "Ropa", null, false, DateTime.UtcNow, DateTime.UtcNow),
+                new BackupCategoriaDto(9, "Dup Cat", null, true, DateTime.UtcNow, DateTime.UtcNow)
+            ],
+                [],
+                []));
+
+        using var salida = new MemoryStream();
+        UnitResult<DomainError> result = await _service.ExportarAsync(salida, "json",
+            ["categorias"], true);
+
+        result.IsSuccess.Should().BeTrue();
+        salida.Position = 0;
+        using var lector = new StreamReader(salida, Encoding.UTF8);
+        string json = lector.ReadToEnd();
+
+        json.Should().Contain("\"isDeleted\":true", "la fila borrada sale marcada como tal");
+        json.Should().Contain("\"isDeleted\":false", "la fila visible sigue saliendo como activa");
     }
 
     // ── import: la traducción de códigos de catalog ──────────────────

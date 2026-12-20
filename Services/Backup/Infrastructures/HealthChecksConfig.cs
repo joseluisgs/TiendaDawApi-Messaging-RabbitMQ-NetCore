@@ -5,11 +5,13 @@ using Serilog;
 namespace TiendaApi.Api.Infrastructures;
 
 /// <summary>
-///     Configuración de Health Checks de <b>statistics</b>.
-///     🎓 Statistics no tiene base de datos: agrega al vuelo lo que pide por Refit.
-///     Solo se expone el health del propio proceso (los servicios de los que depende
-///     se sondean en SU /health, no aquí — sondearlos desde aquí acoplaría el
-///     despliegue de statistics al de todos los demás).
+///     Configuración de Health Checks de <b>backup</b>.
+///     🎓 Backup sondea SOLO su propio proceso: catalog, del que sigue siendo
+///     cliente (backfill e import por Refit), se sondea en SU /health, no aquí —
+///     sondearlo desde aquí acoplaría el despliegue de backup al de todos los
+///     demás. La proyección local (backup_db, Fase B · B4) tampoco se sondea:
+///     es una copia de lectura y, si está degradada, el servicio sigue
+///     respondiendo (el export sale vacío) en vez de caer.
 /// </summary>
 public static class HealthChecksConfig {
     /// <summary>
@@ -85,7 +87,7 @@ public static class HealthChecksConfig {
         /// <inheritdoc />
         public Task<HealthCheckResult> CheckHealthAsync(
             HealthCheckContext context, CancellationToken cancellationToken = default) {
-            return Task.FromResult(HealthCheckResult.Healthy("statistics respondiendo"));
+            return Task.FromResult(HealthCheckResult.Healthy("backup respondiendo"));
         }
     }
 }
