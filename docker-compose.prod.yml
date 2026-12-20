@@ -415,7 +415,14 @@ services:
         BUILD_CONFIGURATION: ${BUILD_CONFIGURATION:-Release}
     container_name: tienda-backup
     environment:
-      <<: *jwt
+      # Fase B · B4: backup ya tiene copia propia de catalog (backup_db)
+      # y escucha el bus para recibirla en su cola backup-proyeccion.
+      <<: [*jwt, *messaging]
+      ConnectionStrings__DefaultConnection: Host=postgres;Database=backup_db;Username=${POSTGRES_USER:-admin};Password=${POSTGRES_PASSWORD:-admin123}
+    depends_on:
+      postgres: { condition: service_healthy }
+      catalog: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
 
   graphql:
     <<: *dotnet

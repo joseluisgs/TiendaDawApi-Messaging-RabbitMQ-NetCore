@@ -7,12 +7,9 @@ using System.Text.Json;
 using CSharpFunctionalExtensions;
 using Refit;
 using TiendaApi.Api.Dtos.Backup;
-using TiendaApi.Api.Dtos.Categorias;
-using TiendaApi.Api.Dtos.Common;
-using TiendaApi.Api.Dtos.Productos;
-using TiendaApi.Api.Dtos.Proveedores;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Errors.Backup;
+using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Catalog;
 
 namespace TiendaApi.Api.Services.Backup;
@@ -41,8 +38,15 @@ namespace TiendaApi.Api.Services.Backup;
 ///     </list>
 ///     Orden de importación: categorías → proveedores → productos, porque los
 ///     productos referencian a las otras dos.
+///     🎓 <b>Fase B (B4)</b>: el export ya no recorre las rutas públicas de
+///     catalog en cada descarga — lee su propia copia en <c>backup_db</c>,
+///     mantenida viva por los eventos <c>Proyectar*</c>. El import sigue
+///     escribiendo en los endpoints internos de catalog: el dueño valida, hace
+///     el upsert y re-sincroniza secuencias. Leer sin preguntar; escribir solo
+///     donde el dueño.
 /// </summary>
 public class BackupService(
+    IProyeccionRepository proyeccion,
     ICatalogApi catalogApi,
     ILogger<BackupService> logger
 ) : IBackupService {
@@ -56,11 +60,11 @@ public class BackupService(
     private const int MaxDescomprimido = ZipCodec.MaxBytesDescomprimidos;
 
     /// <summary>
-    ///     🎓 Backup no tiene ni BD ni validadores propios (R5): el upsert por
-    ///     clave, la validación de fila y la re-sincronización de secuencias los
-    ///     hace <b>catalog</b> en sus endpoints internos. Aquí solo
-    ///     se orquesta: leer por las rutas públicas y devolver el código que
-    ///     catalog responda (201 creado · 200 actualizado · 204 sin cambios · 400 error).
+    ///     🎓 El upsert por clave, la validación de fila y la re-sincronización
+    ///     de secuencias los hace <b>catalog</b> en sus endpoints internos (el
+    ///     dueño de sus datos). Aquí solo se orquesta: el export LEE su copia
+    ///     local (B4) y el import devuelve el código que catalog responda
+    ///     (201 creado · 200 actualizado · 204 sin cambios · 400 error).
     /// </summary>
     /// <summary>Formatos admitidos en export e import.</summary>
     public static readonly string[] Formatos = ["zip", "json", "csv"];
@@ -221,76 +225,34 @@ public class BackupService(
     }
 
     // ────────────────────────────────────────────────────────────
-    // Export
+    // Export (lee la copia local, B4)
     // ────────────────────────────────────────────────────────────
 
-    /// <summary>Carga las entidades pedidas (activas y, si se pide, también las borradas).</summary>
+    /// <summary>
+    ///     Carga las entidades pedidas (activas y, si se pide, también las
+    ///     borradas) desde la PROYECCIÓN local.
+    ///     🎓 Antes recorría por Refit las rutas paginadas de catalog en cada
+    ///     descarga (varias llamadas HTTP por export); ahora es una consulta a
+    ///     <c>backup_db</c> — y el dueño no tiene que estar vivo para exportar.
+    /// </summary>
     private async Task<DatosBackup> CargarAsync(IReadOnlyList<string> entidades, bool incluirBorrados) {
+        // La copia local es barata: se pide entera y se selecciona lo pedido.
+        CatalogoProyecciones catalogo = await proyeccion.GetCatalogosAsync(incluirBorrados);
         var datos = new DatosBackup();
 
         if (entidades.Contains("categorias")) {
-            datos.Categorias = await CargarCategoriasAsync(incluirBorrados);
+            datos.Categorias = catalogo.Categorias;
         }
 
         if (entidades.Contains("proveedores")) {
-            datos.Proveedores = await CargarProveedoresAsync(incluirBorrados);
+            datos.Proveedores = catalogo.Proveedores;
         }
 
         if (entidades.Contains("productos")) {
-            datos.Productos = await CargarProductosAsync(incluirBorrados);
+            datos.Productos = catalogo.Productos;
         }
 
         return datos;
-    }
-
-    private async Task<List<BackupCategoriaDto>> CargarCategoriasAsync(bool incluirBorrados) {
-        List<CategoriaDto> activas = await PaginarAsync((p, s) => catalogApi.GetCategoriasAsync(p, s));
-        if (!incluirBorrados) {
-            return activas.Select(Mapear).ToList();
-        }
-
-        List<CategoriaDto> borradas = await PaginarAsync((p, s) => catalogApi.GetCategoriasBorradasAsync(p, s, true));
-        return activas.Concat(borradas).Select(Mapear).ToList();
-    }
-
-    private async Task<List<BackupProveedorDto>> CargarProveedoresAsync(bool incluirBorrados) {
-        List<ProveedorDto> activos = await PaginarAsync((p, s) => catalogApi.GetProveedoresAsync(p, s));
-        if (!incluirBorrados) {
-            return activos.Select(Mapear).ToList();
-        }
-
-        List<ProveedorDto> borrados = await PaginarAsync((p, s) => catalogApi.GetProveedoresBorradosAsync(p, s, true));
-        return activos.Concat(borrados).Select(Mapear).ToList();
-    }
-
-    private async Task<List<BackupProductoDto>> CargarProductosAsync(bool incluirBorrados) {
-        List<ProductoDto> activos = await PaginarAsync((p, s) => catalogApi.GetProductosAsync(p, s));
-        if (!incluirBorrados) {
-            return activos.Select(Mapear).ToList();
-        }
-
-        List<ProductoDto> borrados = await PaginarAsync((p, s) => catalogApi.GetProductosBorradosAsync(p, s, true));
-        return activos.Concat(borrados).Select(Mapear).ToList();
-    }
-
-    /// <summary>Recorre un listado paginado hasta agotarlo (los endpoints son paginados).</summary>
-    private static async Task<List<T>> PaginarAsync<T>(Func<int, int, Task<PagedResult<T>>> consulta) {
-        var salida = new List<T>();
-        const int size = 100; // máximo aceptado por la API
-
-        for (int page = 0; page < 500; page++) {
-            PagedResult<T>? pagina = await consulta(page, size);
-            if (pagina?.Items is null) {
-                break;
-            }
-
-            salida.AddRange(pagina.Items);
-            if (!pagina.Items.Any() || salida.Count >= pagina.TotalCount) {
-                break;
-            }
-        }
-
-        return salida;
     }
 
     private static async Task EscribirJsonAsync(Stream salida, DatosBackup datos, IReadOnlyList<string> entidades,
@@ -771,22 +733,6 @@ public class BackupService(
     /// <summary>Npgsql exige Kind=Utc para timestamp with time zone.</summary>
     private static DateTime Utc(DateTime valor) {
         return valor.Kind == DateTimeKind.Utc ? valor : DateTime.SpecifyKind(valor, DateTimeKind.Utc);
-    }
-
-    // ── Mapeo DTO público de catalog → DTO plano del backup ────────────
-
-    private static BackupCategoriaDto Mapear(CategoriaDto c) {
-        return new BackupCategoriaDto(c.Id, c.Nombre, c.Descripcion ?? string.Empty, false, c.CreatedAt, c.UpdatedAt);
-    }
-
-    private static BackupProveedorDto Mapear(ProveedorDto p) {
-        return new BackupProveedorDto(p.Codigo, p.Nombre, p.Descripcion, p.Contacto, false, p.CreatedAt,
-            p.UpdatedAt);
-    }
-
-    private static BackupProductoDto Mapear(ProductoDto p) {
-        return new BackupProductoDto(p.Id, p.Nombre, p.Descripcion, p.Precio, p.Stock, p.Imagen,
-            p.Categoria.Id, p.Proveedor?.Codigo ?? string.Empty, false, p.CreatedAt, p.UpdatedAt);
     }
 
     /// <summary>Datos ya cargados de las tres entidades para el export.</summary>

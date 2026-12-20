@@ -144,8 +144,8 @@ ningún ciclo nuevo.
 
 > **Fase B** (§39.13): la familia `Proyectar*` añade los contratos de
 > *event-carried state transfer* (`Proyectar{Producto,Categoria,Proveedor}` y
-> `ProyectarPedido`) — publica catalog u orders y consumen graphql y
-> statistics, **una cola por servicio** sobre el mismo exchange. El esquema de
+> `ProyectarPedido`) — publica catalog u orders y consumen graphql, statistics
+> y backup, **una cola por servicio** sobre el mismo exchange. El esquema de
 > arriba no los dibuja para no ensuciar el mapa de los avisos, pero la regla
 > es la misma: el emisor publica sin esperar.
 
@@ -814,6 +814,103 @@ convierte cada fila en los **mismos modelos de dominio** que devolvía el mapeo
 de snapshots, así que los números de las 9 vistas salen idénticos. Siguen por
 Refit los **pedidos** (orders), los **usuarios** (identity: aún no publica
 eventos) y el **histórico de precios** (historical): cada uno será su slice.
+
+### 39.13.4. B4: backup exporta desde su copia
+
+`backup` era el último agregador sin BD (R5) y su caso de uso era el más
+curioso: **el export recorría por Refit las rutas públicas de catalog en cada
+descarga** — tres entidades paginadas de 100 en 100, ×2 si se pedían
+`incluirBorrados`, reenviando el JWT del llamante porque los proveedores exigen
+ADMIN. B4 le da `backup_db` y esa lectura pasa a ser local:
+
+```mermaid
+flowchart LR
+    subgraph cat["catalog · dueño del dato"]
+        CMD["commands + outbox<br/>(11 publicaciones)"]
+        IMP["rutas internas<br/>/internal/* (import)"]
+    end
+
+    CMD --> B["RabbitMQ<br/>exchange fanout"]
+
+    subgraph servicios["Agregadores (una cola cada uno)"]
+        Q1["catalogo-proyeccion"]
+        Q2["estadisticas-proyeccion"]
+        Q3["backup-proyeccion"]
+    end
+
+    B --> Q1
+    B --> Q2
+    B --> Q3
+
+    subgraph bkp["backup"]
+        C3["Backup<br/>ProyeccionConsumer"]
+        DB3[("backup_db<br/>copia COMPLETA")]
+        EXP["export → zip/json/csv"]
+        Q3 --> C3 --> DB3 --> EXP
+    end
+
+    EXP -.->|"❌ antes: 6+ llamadas<br/>paginadas por descarga"| CAT2["rutas públicas<br/>de catalog"]
+
+    IMP -->|"✅ el import sigue aquí:<br/>el dueño valida y hace el upsert"| CAT2
+
+    style B fill:#e67e22,color:#fff
+    style DB3 fill:#27ae60,color:#fff
+    style IMP fill:#8e44ad,color:#fff
+```
+
+**Leer sin preguntar; escribir solo donde el dueño.** Esa es la regla completa
+de la Fase B aplicada a un servicio que hace las dos cosas: el **export**
+(una lectura) sale de su copia; el **import** (una escritura) sigue yendo a los
+endpoints internos de catalog — allí viven el upsert por clave, la validación
+de FKs y la re-sincronización de secuencias, y un backup que escribiera en la
+BD de otro sería un agujero de arquitectura, no un atajo.
+
+**La copia de backup es COMPLETA, no lean.** Cada servicio proyecta lo que
+lee: statistics solo guardaba los campos que su calculadora cruza, pero el
+export necesita `descripcion`, `imagen`, `contacto`, fechas y `IsDeleted` para
+restituir el fichero tal cual. Misma cola de eventos, tres tablas de formas
+distintas — el contrato es uno y el espejo de cada servicio refleja lo que ese
+servicio lee.
+
+> ⚠️ **El trade-off honesto de exportar de una copia**: el backup ya no
+> depende de que catalog esté vivo, pero sí de que su copia esté **al día**
+> (backfill + eventos, con la semántica at-least-once de §39.11). En un sistema
+> real esto se diría con todas las letras: un backup se genera desde la FUENTE,
+> no desde un espejo eventual. Aquí se asume la copia como válida porque el
+> flujo completo (outbox + cola + backfill) está garantizado — y es exactamente
+> el matiz que hay que saber ver en una arquitectura de proyecciones.
+
+**Hallazgo medido: el `isDeleted` que nunca llegó.** Los DTOs **públicos** de
+catalog no traen el campo `isDeleted` (los listados solo devuelven visibles),
+así que el mapeo del export escribía **siempre `false`** — un backup con
+`incluirBorrados=true` reinsertaba los borrados como **activos** en el
+round-trip. La proyección sí lo guarda (llega en el evento `Proyectar*` y el
+backfill lo marca según la pasada de consulta), así que B4 lo corrige de paso:
+
+| | Antes (Refit en cada export) | Después (proyección) |
+| --- | --- | --- |
+| Lectura del export | 6+ llamadas paginadas (+2 con borrados) | 1 consulta a `backup_db` |
+| JWT reenviado | sí (proveedores exige ADMIN) | no (solo backfill e import) |
+| `isDeleted` en el fichero | siempre `false` (los DTOs públicos no lo traían) | real, el de la copia |
+| Catálogo caído | export caído | export sigue funcionando |
+| Import | endpoints internos de catalog | **igual** (el dueño escribe) |
+
+**El backfill, la misma lección por tercera vez.** catalog siembra antes de
+que exista la cola de backup → los eventos de la siembra se pierden →
+instantánea al arrancar: productos y categorías por las rutas públicas
+(visibles + `?isDeleted=true`) y proveedores por la **ruta interna de B3**, que
+ahora acepta `?isDeleted=true` también (la rama de borrados replica el filtro
+del dueño con `IgnoreQueryFilters`, recorriendo sus páginas). Comprobación por
+tabla, reanudable, con guarda de claves anti-solapamiento — idéntico al patrón
+de B1/B2/B3.
+
+| | B1 · graphql | B2 · graphql (pedidos) | B3 · statistics | **B4 · backup** |
+| --- | --- | --- | --- | --- |
+| Cola | `catalogo-proyeccion` | `pedidos-proyeccion` | `estadisticas-proyeccion` | `backup-proyeccion` |
+| Campos de la copia | completa (sirve queries) | completa (FKs en cascada) | *lean* (los que calcula) | **completa** (los que exporta) |
+| Borrados en el backfill | sí | sí | solo contador | **sí, en las 3 entidades** |
+| Serial (`ConcurrentMessageLimit=1`) | ✅ | ✅ | ✅ | ✅ |
+| Sigue por Refit | mutaciones | mutaciones | pedidos/usuarios/histórico | **import** |
 
 ---
 
