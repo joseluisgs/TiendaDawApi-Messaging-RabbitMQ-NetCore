@@ -71,3 +71,8 @@ tests/E2E/**/reports/
 
 # Documentos internos de trabajo (no se suben al remoto)
 AGENTS.md
+
+# SQLite del inbox de email (D11: dedup por MessageId)
+*.db
+*.db-shm
+*.db-wal

@@ -87,11 +87,13 @@ public class EnviarEmailRabbitIntegrationTests {
 
     /// <summary>
     ///     P8 · Medición in vivo del riesgo «duplicados»: el broker entrega
-    ///     <b>al menos una vez</b> y MassTransit deduplicaría por <c>MessageId</c>
-    ///    … pero solo si el consumidor tiene <b>inbox</b> (base de datos
-    ///     relacional), cosa que <c>email</c> no tiene. Se publican DOS veces el
-    ///     mismo mensaje (mismo <c>MessageId</c>) contra el RabbitMQ real y se
-    ///     comprueba que los DOS llegan a la cola del <see cref="EmailBackgroundService" />.
+    ///     <b>al menos una vez</b> y MassTransit deduplicaría por
+    ///     <c>MessageId</c>… pero solo si el consumidor tiene <b>inbox</b>
+    ///     configurado en SU bus. Este test usa un bus SIN inbox (como el
+    ///     comportamiento por defecto) y comprueba que los DOS llegan a la
+    ///     cola del <see cref="EmailBackgroundService" />. La contraparte CON
+    ///     inbox (D11: el servicio real deduplica) está en
+    ///     <see cref="EmailInboxDuplicadosIntegrationTests" />.
     /// </summary>
     [Test]
     public async Task Publicar_elMismoMensajeDosVeces_ContraElBrokerReal_SeProcesaDosVeces() {
@@ -125,7 +127,8 @@ public class EnviarEmailRabbitIntegrationTests {
         }
 
         Assert.That(procesados, Is.EqualTo(2),
-            "Con el broker REAL el mismo MessageId se procesa dos veces: no hay inbox en email " +
-            "(sin BD relacional no hay dedup) → el usuario recibiría dos emails");
+            "Con este bus SIN inbox el mismo MessageId se procesa dos veces: el usuario " +
+            "recibiría dos emails (D11 lo resuelve en el servicio real — ver " +
+            "EmailInboxDuplicadosIntegrationTests)");
     }
 }
