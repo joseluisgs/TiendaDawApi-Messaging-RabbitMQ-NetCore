@@ -512,53 +512,63 @@ debe poder tratar un duplicado sin romper**:
 
 | Consumidor | ¿Es seguro con duplicados? | Por qué |
 | --- | --- | --- |
-| `EnviarEmailConsumer` | ⚠️ Puede mandar dos emails | Se asume razonable; se mitiga con deduplicación por `MessageId` en el **inbox** |
+| `EnviarEmailConsumer` | ✅ Sí (desde **D11**) | **Inbox de MassTransit** en `email`: dedup por `MessageId` antes de llegar al consumidor |
 | `BorrarArchivoConsumer` | ✅ Sí | El borrado es **idempotente**: borrar dos veces = borrar una |
 | `RegistrarPrecioHistoricoConsumer` | ✅ Sí | Reescribir el mismo punto de precio de la serie es inocuo |
 
-Las tablas `InboxState` / `OutboxState` existen en `catalog_db` e `identity_db`,
-pero **eso no deduplica nada por sí solo**: el inbox lo usa el servicio
-**consumidor** cuando procesa un mensaje, y los tres consumidores reales no
-tienen base de datos:
+Las tablas `InboxState` / `OutboxState` existen en `catalog_db` e `identity_db`
+(outbox de los publicadores), pero **eso no deduplica nada por sí solo**: el
+inbox lo usa el servicio **consumidor** cuando procesa un mensaje. Desde D11:
 
-| Consumidor | Infraestructura | ¿Inbox posible? |
+| Consumidor | Infraestructura | ¿Inbox? |
 | --- | --- | --- |
-| `email` | `Channel` + SMTP (sin BD) | ❌ |
-| `storage` | sistema de ficheros (sin BD) | ❌ |
-| `historical` | Cassandra (MassTransit no tiene inbox para Cassandra) | ❌ |
+| `email` | `Channel` + SMTP + **SQLite** (`email-inbox.db`, solo las tablas del inbox) | ✅ **Sí (D11)** |
+| `storage` | sistema de ficheros (sin BD) | ❌ — y no hace falta: es idempotente |
+| `historical` | Cassandra (MassTransit no tiene inbox para Cassandra) | ❌ — y no hace falta: es idempotente |
 
-### 39.11.1. Medición: qué pasa HOY con un duplicado
+> 🎓 **Por qué SQLite y no otra cosa**: el inbox necesita transacciones y fila
+> a fila; MassTransit trae `SqliteLockStatementProvider` (`UseSqlite()`) y
+> SQLite no exige ningún contenedor nuevo — un fichero con las 3 tablas del
+> outbox/inbox. La ventana de deduplicación es configurable
+> (`DuplicateDetectionWindow`) y las filas caducan (cleanup service).
 
-Dos tests automatizados miden el comportamiento real (no una suposición):
+### 39.11.1. Medición: qué pasa con un duplicado
+
+Tres tests automatizados miden el comportamiento real (no una suposición):
 
 ```mermaid
 flowchart LR
-    A["Mismo MessageId<br/>publicado ×2"] --> B{"¿Hay inbox en<br/>el consumidor?"}
-    B -->|"no (caso actual)"| C["❌ 2 procesamientos<br/>2 emails al usuario"]
-    B -->|"sí (hipotético)"| D["✅ 1 procesamiento<br/>dedup por MessageId"]
+    A["Mismo MessageId<br/>publicado ×2"] --> B{"¿Hay inbox en<br/>el endpoint?"}
+    B -->|"no (bus sin inbox)"| C["❌ 2 procesamientos<br/>2 emails al usuario"]
+    B -->|"sí (D11: servicio real)"| D["✅ 1 procesamiento<br/>dedup por MessageId"]
     style C fill:#e74c3c,color:#fff
     style D fill:#27ae60,color:#fff
 ```
 
-| Test | Transporte | Resultado |
-| --- | --- | --- |
-| `EnviarEmailDuplicadosTests.Publicar_el_mismoMensajeDosVeces_…` | bus en memoria | **2 procesamientos** |
-| `EnviarEmailRabbitIntegrationTests.Publicar_elMismoMensajeDosVeces_…` | **RabbitMQ real** | **2 procesamientos** |
+| Test | Transporte | ¿Inbox? | Resultado |
+| --- | --- | --- | --- |
+| `EnviarEmailDuplicadosTests.Publicar_el_mismoMensajeDosVeces_…` | bus en memoria | no | **2 procesamientos** |
+| `EnviarEmailRabbitIntegrationTests.Publicar_elMismoMensajeDosVeces_…` | **RabbitMQ real** | no | **2 procesamientos** |
+| `EmailInboxDuplicadosIntegrationTests.Publicar_elMismoMensajeDosVeces_ConInbox_…` | **RabbitMQ real** | **✅ sí** | **1 procesamiento** + fila en `InboxState` |
 
-**Conclusión**: el contrato es **at-least-once sin deduplicación en los
-consumidores**. Un reintento del broker, un requeue o un crash entre «procesado»
-y «confirmado» puede producir **dos emails**. No es un bug de este repo: es el
-comportamiento que sale de no tener inbox donde se consume.
+**Conclusión (D11 resuelto)**: el contrato sigue siendo **at-least-once** —
+el broker puede entregar dos veces — pero desde D11 `email` **deduplica por
+`MessageId` en su inbox**: el duplicado se descarta ANTES del consumidor y el
+usuario recibe **un** email. Los dos primeros tests se quedan a propósito
+(miden SIN inbox: documentan qué pasaría sin la protección) y el tercero
+prueba el cableado real (`AddEntityFrameworkOutbox` + callback de endpoint con
+`UseEntityFrameworkOutbox`).
 
-> 🎓 **Qué haría falta para deduplicar** (y por qué no está):
-> 1. **Inbox de MassTransit** → exigiría una base de datos relacional en
->    `email` (hoy no la tiene) y activar `DuplicateDetectionWindow`.
-> 2. **Dedup por `MessageId` en la aplicación**: guardar los IDs ya vistos en
->    el `Channel`/en memoria (barato, pero pierde estado al reiniciar).
-> 3. **Aceptar el duplicado**: un email repetido es molesto, no catastrófico —
->    mientras el resto de consumidores sí sean idempotentes (borrado y precio
->    de la tabla de arriba). Es la opción elegida (**D11**), documentada para
->    clase.
+> 🎓 **Qué costó deduplicar** (y por qué antes no estaba):
+> 1. **Inbox de MassTransit** en `email`: una mini-BD SQLite con las tablas
+>    `InboxState`/`OutboxState`/`OutboxMessage`, `AddEntityFrameworkOutbox`
+>    en el bus y el callback `UseEntityFrameworkOutbox` **en el endpoint del
+>    consumidor** — sin ese callback las tablas existen pero no deduplican
+>    (firma confirmada en MassTransit 8.5.11: `AddConsumer<T>().Endpoint(…)`).
+> 2. ~~**Dedup por `MessageId` en la aplicación**~~ (en memoria: pierde estado
+>    al reiniciar) — descartado a favor del oficial.
+> 3. ~~**Aceptar el duplicado**~~ — era la **D11** original; quedó resuelta
+>    en esta fase (el correo repetido es molesto y ahora es evitable).
 
 > 🎓 **Idempotencia = diseño, no suerte**: fíjate que la tabla de "qué ya vi"
 > es de la misma familia que la de "qué aún no he enviado". Mismo patrón, dos

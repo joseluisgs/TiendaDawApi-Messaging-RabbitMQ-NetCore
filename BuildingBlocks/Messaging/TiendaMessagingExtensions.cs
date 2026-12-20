@@ -29,7 +29,10 @@ public static class TiendaMessagingExtensions {
     /// <param name="configuration">Configuración de la app (lee la sección <c>Messaging</c>).</param>
     /// <param name="configure">
     ///     Registro de consumidores del servicio
-    ///     (p.ej. <c>x => x.AddConsumer<EmailConsumer>()</c>).
+    ///     (p.ej. <c>x => x.AddConsumer&lt;EmailConsumer&gt;()</c>). También es el
+    ///     sitio de registrar el outbox/inbox de EF si el servicio lo usa
+    ///     (D11: <c>x.AddEntityFrameworkOutbox&lt;TDbContext&gt;(o =&gt; o.UseSqlite())</c>
+    ///     + el callback de endpoint con <c>UseEntityFrameworkOutbox</c>).
     /// </param>
     public static IServiceCollection AddTiendaMessaging(this IServiceCollection services,
         IConfiguration configuration, Action<IBusRegistrationConfigurator>? configure = null) {
