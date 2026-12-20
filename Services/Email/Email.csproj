@@ -8,6 +8,10 @@
 
     <ItemGroup>
         <PackageReference Include="MailKit"/>
+        <!-- D11 · inbox de MassTransit: dedup por MessageId en SQLite -->
+        <PackageReference Include="MassTransit.EntityFrameworkCore"/>
+        <PackageReference Include="Microsoft.EntityFrameworkCore"/>
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>
         <PackageReference Include="Polly"/>
         <PackageReference Include="Serilog.AspNetCore"/>
         <PackageReference Include="Serilog.Sinks.Console"/>

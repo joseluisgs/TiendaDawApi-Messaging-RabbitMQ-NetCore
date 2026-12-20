@@ -1,10 +1,13 @@
 using System.Text;
+using MassTransit;
 using Serilog;
 using Serilog.Events;
 using Serilog.Extensions.Hosting;
 using Serilog.Sinks.SystemConsole.Themes;
 using BuildingBlocks.Messaging;
+using Microsoft.EntityFrameworkCore;
 using TiendaApi.Api.Consumers;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Infrastructures;
 
 // 📺 Salida por pantalla igual que el monolito (patrón SerilogConfig): consola
@@ -45,12 +48,37 @@ try {
     // el BackgroundService mueve la cola con Polly.
     builder.Services.AddEmail(builder.Environment);
 
+    // D11 · INBOX de MassTransit (SQLite): deduplica por MessageId — un
+    // mensaje repetido NO se procesa dos veces (antes: dos emails al usuario).
+    string inbox = builder.Configuration.GetConnectionString("DefaultConnection")
+        ?? "Data Source=email-inbox.db";
+    builder.Services.AddDbContext<EmailDbContext>(options => options.UseSqlite(inbox));
+
     // P2 · El consumidor del bus: recibe EnviarEmail (RabbitMQ) y lo encola en
     // el Channel que ya consume el EmailBackgroundService (cola SMTP).
-    builder.Services.AddTiendaMessaging(builder.Configuration, x => x.AddConsumer<EnviarEmailConsumer>());
+    // D11 · el inbox se aplica EN EL ENDPOINT del consumidor (callback con el
+    // IRegistrationContext): sin eso, las tablas existen pero no deduplican.
+    builder.Services.AddTiendaMessaging(builder.Configuration, x => {
+        x.AddConsumer<EnviarEmailConsumer>().Endpoint(e =>
+            e.AddConfigureEndpointCallback((context, configurator) =>
+                configurator.UseEntityFrameworkOutbox<EmailDbContext>(context)));
+        x.AddEntityFrameworkOutbox<EmailDbContext>(o => o.UseSqlite());
+    });
     builder.Services.AddControllers();
 
     WebApplication app = builder.Build();
+
+    // Crea las tablas del inbox si faltan (sin migraciones, patrón del repo).
+    // En desarrollo se recrea: cada arranque empieza con la ventana de
+    // deduplicación limpia.
+    using (IServiceScope scope = app.Services.CreateScope()) {
+        EmailDbContext db = scope.ServiceProvider.GetRequiredService<EmailDbContext>();
+        if (app.Environment.IsDevelopment()) {
+            await db.Database.EnsureDeletedAsync();
+        }
+
+        await db.Database.EnsureCreatedAsync();
+    }
 
     app.UseAuthorization();
 
@@ -64,7 +92,8 @@ try {
     Log.Information("email-service · Cola de envío SMTP (mejor esfuerzo)");
     Log.Information("=================================================================");
     Log.Information("URL:         {Urls}", builder.Configuration["Urls"]);
-    Log.Information("BUS:         consume EnviarEmail de RabbitMQ y lo encola para el BackgroundService");
+    Log.Information("BUS:         consume EnviarEmail de RabbitMQ (inbox dedup por MessageId) y lo encola para el BackgroundService");
+    Log.Information("BD:          email-inbox.db (SQLite) — solo el inbox de MassTransit (D11)");
     Log.Information("CONSUMIDORES: identity (bienvenida) · orders (5 avisos) · catalog (producto, reporte)");
     Log.Information("=================================================================");
 

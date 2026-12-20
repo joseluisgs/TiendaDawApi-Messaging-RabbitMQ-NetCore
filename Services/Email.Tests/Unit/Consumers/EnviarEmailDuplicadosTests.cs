@@ -12,14 +12,14 @@ namespace TiendaApi.Tests.Unit.Consumers;
 ///     P8 · Medición del riesgo «email duplicados (at-least-once)»: el bus
 ///     garantiza <b>al menos una vez</b>, así que un mensaje puede repetirse
 ///     (pérdida de la confirmación, requeue del broker, reintento tras un
-///     crash). Aquí se mide qué pasa HOY en este repositorio cuando llega un
-///     duplicado con el MISMO <c>MessageId</c>.
-///     🎓 Resultado documentado: el consumidor lo procesa **dos veces**. La
-///     deduplicación de MassTransit vive en el <b>inbox</b>
-///     (<c>InboxState</c> + <c>DuplicateDetectionWindow</c>) y ese mecanismo
-///     exige una base de datos relacional en el servicio CONSUMIDOR — cosa que
-///     <c>email</c> no tiene (solo un <c>Channel</c> + SMTP). Ver
-///     doc/39 §39.11.
+///     crash). Aquí se mide qué pasa cuando llega un duplicado con el MISMO
+///     <c>MessageId</c> en un bus SIN inbox.
+///     🎓 Resultado: el consumidor lo procesa **dos veces**. Desde D11 el
+///     servicio SÍ tiene inbox (SQLite), pero este harness NO lo configura —
+///     mide el comportamiento por defecto sin deduplicación. La contraparte
+///     CON inbox está en
+///     <see cref="Integration.Consumers.EmailInboxDuplicadosIntegrationTests" />
+///     (se procesa una sola vez). Ver doc/39 §39.11.
 /// </summary>
 [TestFixture]
 public class EnviarEmailDuplicadosTests {
@@ -65,7 +65,8 @@ public class EnviarEmailDuplicadosTests {
         }
 
         Assert.That(procesados, Is.EqualTo(2),
-            "CON inbox deduplicaría por MessageId (1); SIN inbox (caso actual: email no tiene BD) " +
-            "el duplicado se procesa DOS veces → el usuario recibiría dos emails");
+            "Este harness NO tiene inbox → el duplicado se procesa DOS veces (el usuario " +
+            "recibiría dos emails). Desde D11 el servicio real SÍ deduplica: ver " +
+            "EmailInboxDuplicadosIntegrationTests (una sola vez)");
     }
 }
