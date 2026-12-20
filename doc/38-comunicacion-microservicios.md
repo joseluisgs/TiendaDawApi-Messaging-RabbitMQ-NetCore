@@ -123,11 +123,19 @@ publican en el gateway** (ver [36](36-api-gateway-yarp.md)):
 | Método | Ruta | Consumidor | Acción |
 | --- | --- | --- | --- |
 | GET | `/internal/users/{id}` (identity) | orders | Existe y no está borrado (404 → pedido rechazado) |
-| GET | `/internal/users/activos` (identity) | catalog | Usuarios activos (reporte semanal) |
+| GET | `/internal/users/activos` (identity) | catalog, **statistics** | Usuarios activos (reporte semanal y backfill, B4b) |
+| GET | `/internal/pedidos` (orders) | **graphql, statistics** | Instantánea de pedidos para el backfill de sus proyecciones (B2/B4b) |
+| GET | `/internal/proveedores` (catalog) | **statistics, backup** | Snapshot de proveedores sin JWT; con `?isDeleted=true` devuelve también los borrados (B3/B4) |
 | POST | `/internal/productos/{id}/stock/decremento` (catalog) | orders | Descuento atómico con validación: `204` ok · `404` · `422` stock insuficiente |
 | POST | `/api/catalog/internal/{productos,categorias,proveedores}/import` (catalog) | backup | Upsert por clave con IDs explícitos |
 | POST | `/internal/storage/files` (storage) | catalog | Guarda imágenes (el **borrado** ya no es HTTP: va por el bus) |
 | GET · POST | `/internal/historial/*` (historical) | catalog, identity | Serie de precios, feed y escritura del dual-write |
+
+> 🎓 **Por qué tantas rutas de instantánea** (pedidos, proveedores, usuarios):
+> la Fase B (§[39.13](39-mensajeria-rabbitmq-masstransit.md)) hace que cada
+> agregador arranque con su copia VACÍA y la rellene con una instantánea por
+> REST — sin JWT, porque en el arranque no hay petición de la que reenviarlo
+> (hallazgo medido en B3).
 
 > 🎓 **Cambio respecto al monolito**: dos rutas de la tabla original **ya no
 > existen** porque su operación viaja por el bus en vez de por Refit —

@@ -621,6 +621,10 @@ flowchart LR
     style DB fill:#27ae60,color:#fff
 ```
 
+*La figura muestra el primer agregador (graphql, B1); la familia creció hasta
+tres: statistics (B3, con pedidos y usuarios en B4b) y backup (B4) reciben los
+mismos eventos en sus PROPIAS colas — ver §39.13.3, §39.13.4 y §39.13.5.*
+
 | Pieza | Dónde vive | Qué hace |
 | --- | --- | --- |
 | `Proyectar{Producto,Categoria,Proveedor}` | `BuildingBlocks/Messaging/Contracts` | Estado completo de la entidad (incluye `IsDeleted` y los nombres desnormalizados) |

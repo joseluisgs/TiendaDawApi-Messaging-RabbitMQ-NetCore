@@ -71,6 +71,7 @@ flowchart TD
         FS[("Ficheros<br/>uploads/")]
         PG3[("PostgreSQL<br/>graphql_db<br/>(proyección Fase B)")]
         PG4[("PostgreSQL<br/>statistics_db<br/>(proyección Fase B)")]
+        PG5[("PostgreSQL<br/>backup_db<br/>(proyección Fase B)")]
     end
 
     B -->|REST| G
@@ -95,6 +96,7 @@ flowchart TD
     STO --> FS
     GQL --> PG3
     EST --> PG4
+    BKP --> PG5
 
     style GW fill:#2980b9,color:#fff
     style ID fill:#16a085,color:#fff
@@ -108,6 +110,9 @@ flowchart TD
     style STO fill:#1abc9c,color:#fff
     style PG1 fill:#3366cc,color:#fff
     style PG2 fill:#3366cc,color:#fff
+    style PG3 fill:#3366cc,color:#fff
+    style PG4 fill:#3366cc,color:#fff
+    style PG5 fill:#3366cc,color:#fff
     style MG1 fill:#47a248,color:#fff
     style MG2 fill:#47a248,color:#fff
     style CA fill:#6b8fb3,color:#fff
@@ -119,8 +124,10 @@ flowchart TD
 - El **cliente solo habla con el gateway** (`:5000`). Los microservicios escuchan
   en puertos `5101-5109` pero **no publican puertos al exterior** (solo red interna).
 - Cada servicio apunta a **sus** bases de datos; nadie lee la BD de otro.
-- `statistics`, `backup`, `graphql` y `email` **no tienen BD propia**: agregan o
-  delegan por REST.
+- `statistics`, `backup` y `graphql` **no tienen BD de negocio**: sus
+  proyecciones de la Fase B (`statistics_db`, `backup_db`, `graphql_db`) son
+  copias de lectura de otros dueños — el dominio sigue viviendo en catalog y
+  orders. `email` solo tiene el inbox SQLite de la deduplicación (D11).
 
 ## 35.3. Los servicios
 

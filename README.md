@@ -26,7 +26,8 @@ operación principal sigue funcionando y **ningún aviso se pierde**.
 | Email, borrado de imagen y precio histórico | ✅ por el bus (3 colas, 3 consumidores) |
 | Outbox transaccional (PostgreSQL + MongoDB) | ✅ broker caído → fila persistida → entrega al volver |
 | Transacción única (negocio + mensaje en un solo commit) | ✅ en catalog, identity y orders |
-| Tests | ✅ **808** (unit + integración con Testcontainers, incl. contenedor RabbitMQ) |
+| Deduplicación de duplicados (D11) | ✅ inbox de MassTransit en `email` (SQLite): mismo `MessageId` ×2 → **1 email** |
+| Tests | ✅ unit + integración con Testcontainers (PostgreSQL, MongoDB, Cassandra y **contenedor RabbitMQ real**); el recuento vive en la salida de `dotnet test`, no aquí |
 | Suites E2E | ✅ 4 canales (Automation, Newman, Bruno local, Bruno Docker) |
 | **Fase B · proyecciones** | ✅ **COMPLETA**: GraphQL lee de `graphql_db` productos, categorías **y pedidos**; **statistics** lee de `statistics_db` su catálogo, **sus pedidos y sus usuarios** (identity publica `ProyectarUsuario` desde B4b — solo el histórico sigue por Refit); **backup** exporta desde `backup_db` (el import sigue escribiendo en catalog). Cuatro colas de proyección, cinco backfills reanudables — ver [39 §39.13](doc/39-mensajeria-rabbitmq-masstransit.md) |
 
@@ -80,10 +81,10 @@ flowchart LR
 | `BorrarArchivo` | catalog | **storage** | Borra la imagen de producto (idempotente) |
 | `RegistrarPrecioHistorico` | catalog | **historical** | Escribe el punto de precio en las series de Cassandra |
 
-> **Fase B** añade los contratos `Proyectar{Producto,Categoria,Proveedor,Pedido}`
-> (*event-carried state transfer*): publican catalog u orders y consumen
-> **graphql** y **statistics**, **una cola por servicio** sobre el mismo
-> exchange. Detalle en [39 §39.13](doc/39-mensajeria-rabbitmq-masstransit.md).
+> **Fase B** añade los contratos `Proyectar{Producto,Categoria,Proveedor,Pedido,Usuario}`
+> (*event-carried state transfer*): publican catalog, orders o identity y
+> consumen **graphql**, **statistics** y **backup**, **una cola por servicio**
+> sobre el mismo exchange. Detalle en [39 §39.13](doc/39-mensajeria-rabbitmq-masstransit.md).
 
 **Por qué el bloque verde (`Outbox`) es lo importante**: el mensaje se escribe
 **dentro de la misma transacción que el negocio**. Si RabbitMQ está caído, la
@@ -119,9 +120,10 @@ gestión solo en la red interna).
 
 ## Tests
 
-- **Suites unit/integración**: `dotnet test TiendaApi.slnx` — **806 tests**,
+- **Suites unit/integración**: `dotnet test TiendaApi.slnx` — todas en verde,
   incluye integración con Testcontainers (PostgreSQL, MongoDB, Cassandra y
-  **contenedor RabbitMQ real**).
+  **contenedor RabbitMQ real**). El recuento exacto cambia con cada tarea:
+  míralo en la salida del propio comando.
 - **E2E**: 4 suites contra el gateway en `:5000` — Automation (Node), Newman
   (Postman), Bruno local y Bruno Docker. Requiere la API completa y las BDs
   limpias. **Regla: un canal por reset** (`.\Start-Api.ps1 -SinBuild` antes de
