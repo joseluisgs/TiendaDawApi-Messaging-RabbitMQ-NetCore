@@ -1,6 +1,4 @@
 using CSharpFunctionalExtensions;
-using MongoDB.Bson;
-using TiendaApi.Api.Dtos.Common;
 using TiendaApi.Api.Dtos.Estadisticas;
 using TiendaApi.Api.Dtos.Historial;
 using TiendaApi.Api.Errors;
@@ -9,8 +7,6 @@ using TiendaApi.Api.Errors.Productos;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Historial;
-using TiendaApi.Api.Services.Identity;
-using TiendaApi.Api.Services.Orders;
 
 namespace TiendaApi.Api.Services.Estadisticas;
 
@@ -19,26 +15,21 @@ namespace TiendaApi.Api.Services.Estadisticas;
 ///     🎓 Flujo de todas las vistas: resolver la ventana → cargar los pedidos de esa
 ///     ventana → pasarlos por <see cref="EstadisticasCalculator" /> → devolver el DTO.
 ///     ⚠️ Diferencia con el monolito (R5 — una BD por microservicio): aquí NO hay
-///     repositorios de dominio. La Fase B (B3) cambia UNA pieza: el catálogo
-///     (productos, categorías y proveedores) se lee de la proyección local
-///     <c>statistics_db</c> en vez de pedírselo a catalog por Refit en cada
-///     cálculo. Pedidos, usuarios e histórico siguen por Refit. El
-///     <b>calculador no se toca</b>: el repositorio devuelve los MISMOS modelos
-///     de dominio que devolvía el mapeo de snapshots, así los números salen
-///     idénticos a los del monolito.
+///     repositorios de dominio. La Fase B cambia TODAS las piezas de lectura: el
+///     catálogo (B3), los pedidos y los usuarios (B4 · slice pedidos y usuarios)
+///     se leen de la proyección local <c>statistics_db</c> en vez de pedírselos a
+///     los dueños por Refit en cada cálculo. Sigue por Refit SOLO el histórico de
+///     precios (historical no publica eventos). El <b>calculador no se toca</b>:
+///     el repositorio devuelve los MISMOS modelos de dominio que devolvía el
+///     mapeo de snapshots, así los números salen idénticos a los del monolito.
 /// </summary>
 public class EstadisticasService(
-    IOrdersApi ordersApi,
-    IUsersApi usersApi,
     IHistorialApi historialApi,
     IProyeccionRepository proyeccion,
     ILogger<EstadisticasService> logger
 ) : IEstadisticasService {
     /// <summary>Puntos máximos del histórico de precios (límite de historical).</summary>
     private const int LimiteHistorialPrecios = 200;
-
-    /// <summary>Tamaño de página al recorrer los catálogos (máx. aceptado por la API).</summary>
-    private const int TamanoPagina = 100;
 
     /// <inheritdoc />
     public async Task<Result<ResumenEstadisticasDto, DomainError>> ResumenAsync(DateTime? desde, DateTime? hasta) {
@@ -203,7 +194,8 @@ public class EstadisticasService(
     }
 
     // ────────────────────────────────────────────────────────────
-    // Carga de datos: proyección local (B3) + Refit para lo que sigue sin migrar
+    // Carga de datos: TODO desde la proyección local (B3-B4);
+    // solo el histórico de precios sigue yendo a historical por Refit
     // ────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -239,67 +231,33 @@ public class EstadisticasService(
         return todos.Where(p => p.CreatedAt >= desde && p.CreatedAt < hasta).ToList();
     }
 
-    /// <summary>Todos los pedidos de orders, mapeados a los modelos de dominio.</summary>
+    /// <summary>Todos los pedidos de la copia local, como modelos de dominio.</summary>
     private async Task<List<Pedido>> CargarTodosAsync() {
-        // Tolerante a cuerpo nulo: si orders responde vacío, la ventana es cero
-        // pedidos (mismo criterio tolerante que el monolito con Cassandra).
-        List<PedidoSnapshot>? pedidos = await ordersApi.GetPedidosAsync();
-        return (pedidos ?? []).Select(Mapear).ToList();
+        // La proyección es local (milisegundos) y el dueño ni hace falta que
+        // esté vivo: la ventana se acota en memoria con el mismo resultado
+        // numérico que FindByRangoFechasAsync del monolito.
+        return await proyeccion.GetPedidosAsync();
     }
 
     /// <summary>
-    ///     Catálogos que cruzan las vistas (productos, categorías, proveedores y
-    ///     usuarios), indexados por su clave.
-    ///     🎓 Fase B · B3: los tres primeros salen de la PROYECCIÓN local
-    ///     (statistics_db) y solo los usuarios siguen llegando por Refit
-    ///     (identity aún no publica eventos). Se lanzan juntos: la proyección es
-    ///     local (milisegundos) y los usuarios viajan por HTTP — son
-    ///     independientes entre sí (Task.WhenAll con tipos distintos no
-    ///     devuelve los valores).
+    ///     Las cuatro fuentes que cruzan las vistas (productos, categorías,
+    ///     proveedores y usuarios), indexadas por su clave.
+    ///     🎓 Fase B · B4: TODO sale de la PROYECCIÓN local — una sola consulta
+    ///     a <c>statistics_db</c>, sin Refit y sin <c>Task.WhenAll</c>. Los
+    ///     diccionarios son los de siempre para el calculador.
     /// </summary>
     private async Task<(
         IReadOnlyDictionary<long, Producto> Productos,
         IReadOnlyDictionary<long, Categoria> Categorias,
         IReadOnlyDictionary<string, Proveedor> Proveedores,
         IReadOnlyDictionary<long, string> Usuarios)> CargarCatalogosAsync() {
-        Task<CatalogoProyecciones> tCatalogo = proyeccion.GetCatalogosAsync();
-        Task<List<UsuarioSnapshot>> tUsuarios = ObtenerTodoAsync((p, s) => usersApi.GetUsuariosAsync(p, s));
+        CatalogoProyecciones catalogo = await proyeccion.GetCatalogosAsync();
 
-        await Task.WhenAll(tCatalogo, tUsuarios);
-
-        CatalogoProyecciones catalogo = await tCatalogo;
-        List<UsuarioSnapshot> usuarios = await tUsuarios;
-
-        // El repositorio ya devuelve modelos de dominio (el mismo mapeo que
-        // hacían los Mapear de abajo sobre los snapshots de Refit) y solo los
-        // VISIBLES: el diccionario es el de siempre para el calculador.
         return (
             catalogo.Productos.ToDictionary(p => p.Id),
             catalogo.Categorias.ToDictionary(c => c.Id),
             catalogo.Proveedores.ToDictionary(p => p.Codigo),
-            usuarios.ToDictionary(u => u.Id, u => u.UserName ?? string.Empty));
-    }
-
-    /// <summary>
-    ///     Recorre un listado paginado hasta tenerlo completo (los endpoints de los
-    ///     demás servicios son paginados con máximo 100 por página).
-    /// </summary>
-    private static async Task<List<T>> ObtenerTodoAsync<T>(
-        Func<int, int, Task<PagedResult<T>>> pagina) {
-        var todos = new List<T>();
-        for (int page = 0; page < 500; page++) {
-            PagedResult<T> r = await pagina(page, TamanoPagina);
-            if (r.Items is not null) {
-                todos.AddRange(r.Items);
-            }
-
-            // Items es IEnumerable<T>: Any() en vez de Count (que sería el método LINQ).
-            if (r.Items is null || !r.Items.Any() || todos.Count >= r.TotalCount) {
-                break;
-            }
-        }
-
-        return todos;
+            catalogo.Usuarios.ToDictionary(u => u.Id, u => u.UserName));
     }
 
     /// <summary>Cifras de inventario del catálogo actual (proyección local).</summary>
@@ -326,7 +284,10 @@ public class EstadisticasService(
 
     /// <summary>Cifras de usuarios, con los que compraron en la ventana.</summary>
     private async Task<ResumenUsuariosDto> ResumenUsuariosAsync(PeriodoDto periodo, IEnumerable<Pedido> pedidos) {
-        List<UsuarioSnapshot> usuarios = await ObtenerTodoAsync((p, s) => usersApi.GetUsuariosAsync(p, s));
+        // La copia local trae solo los visibles (mismo contrato que el listado
+        // público de users que se pedía por Refit): total y altas del periodo.
+        CatalogoProyecciones catalogo = await proyeccion.GetCatalogosAsync();
+        IReadOnlyList<UsuarioProyectado> usuarios = catalogo.Usuarios;
 
         int conPedidos = pedidos.Where(EstadisticasCalculator.CuentaParaIngresos)
             .Select(p => p.UserId)
@@ -352,30 +313,5 @@ public class EstadisticasService(
     /// <summary>Normaliza la agrupación: se acepta en cualquier mayúscula/minúscula.</summary>
     private static string agruparCorrecto(string agrupar) {
         return (agrupar ?? "mes").Trim().ToLowerInvariant();
-    }
-
-    // ────────────────────────────────────────────────────────────
-    // Mapeo snapshot → modelo de dominio (el calculador no cambia)
-    // 🎓 Solo queda el de PEDIDOS: los catálogos ya llegan como modelos de
-    // dominio desde el repositorio de la proyección (B3).
-    // ────────────────────────────────────────────────────────────
-
-    private static Pedido Mapear(PedidoSnapshot s) {
-        return new Pedido {
-            Id = ObjectId.TryParse(s.Id, out ObjectId oid) ? oid : ObjectId.GenerateNewId(),
-            UserId = s.UserId,
-            Items = (s.Items ?? []).Select(i => new PedidoItem {
-                ProductoId = i.ProductoId,
-                NombreProducto = i.NombreProducto,
-                Cantidad = i.Cantidad,
-                Precio = i.Precio,
-                Subtotal = i.Precio * i.Cantidad
-            }).ToList(),
-            Total = s.Total,
-            Estado = s.Estado,
-            IsDeleted = s.IsDeleted,
-            CreatedAt = s.CreatedAt,
-            UpdatedAt = s.CreatedAt
-        };
     }
 }

@@ -1,5 +1,8 @@
+using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
+using MassTransit;
 using Microsoft.AspNetCore.Identity;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Auth;
 using TiendaApi.Api.Dtos.Usuarios;
 using TiendaApi.Api.Errors;
@@ -24,6 +27,8 @@ public class IdentityAuthService(
     UserManager<User> userManager,
     SignInManager<User> signInManager,
     IJwtService jwtService,
+    IPublishEndpoint publishEndpoint,
+    TiendaDbContext dbContext,
     ILogger<IdentityAuthService> logger
 ) : IAuthService {
     /// <summary>
@@ -51,6 +56,9 @@ public class IdentityAuthService(
             return Result.Failure<AuthResponseDto, DomainError>(
                 new BusinessRuleError(errors));
         }
+
+        // Fase B: el alta publica su estado para la copia de statistics.
+        await PublicarProyeccionAsync(user);
 
         logger.LogInformation("Usuario Identity creado: {Email}", dto.Email);
         return Result.Success<AuthResponseDto, DomainError>(GenerateAuthResponse(user));
@@ -101,6 +109,9 @@ public class IdentityAuthService(
                 Role = UserRoles.USER
             };
             await userManager.CreateAsync(user);
+            // Fase B: el login externo también puede CREAR la cuenta — ese alta
+            // publica su estado igual que el signup y el alta admin.
+            await PublicarProyeccionAsync(user);
             logger.LogInformation("Usuario OAuth Identity creado: {Email}", info.Email);
         }
 
@@ -112,6 +123,31 @@ public class IdentityAuthService(
         }
 
         return Result.Success<AuthResponseDto, DomainError>(GenerateAuthResponse(user));
+    }
+
+    /// <summary>
+    ///     Publica el estado del usuario para la proyección de statistics
+    ///     (Fase B · slice pedidos y usuarios).
+    ///     🎓 Sale por el OUTBOX de EF (P5): aquí solo se compone el mensaje y
+    ///     se persiste la fila del outbox; el delivery service lo llevará al
+    ///     broker. La alta ya la guardó UserManager, así que el SaveChanges de
+    ///     aquí confirma usuario + outbox JUNTOS (misma transacción cuando el
+    ///     comando va envuelto por <c>TransactionBehavior</c>).
+    ///     ⚠️ A diferencia del email de bienvenida (mejor esfuerzo), aquí NO se
+    ///     traga el error: si no se puede escribir el outbox, la copia de
+    ///     statistics se quedaría sin ese usuario — el espejo es parte del
+    ///     negocio transaccional, no un aviso.
+    /// </summary>
+    /// <param name="user">Usuario recién creado o modificado.</param>
+    private async Task PublicarProyeccionAsync(User user) {
+        await publishEndpoint.Publish(new ProyectarUsuario(
+            user.Id,
+            user.UserName ?? string.Empty,
+            user.Email,
+            user.IsDeleted,
+            user.CreatedAt,
+            user.UpdatedAt));
+        await dbContext.SaveChangesAsync();
     }
 
     /// <summary>

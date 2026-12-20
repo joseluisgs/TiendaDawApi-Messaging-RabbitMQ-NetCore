@@ -7,6 +7,7 @@ using TiendaApi.Api.MediatR.Users.Commands;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Usuarios;
 using TiendaApi.Api.Services.Cache;
+using IPublishEndpoint = MassTransit.IPublishEndpoint;
 
 namespace TiendaApi.Tests.Unit.MediatR.Users;
 
@@ -20,7 +21,8 @@ public class UpdateUserAvatarCommandHandlerTests {
             .ReturnsAsync(new User { Id = 1, Avatar = "old-avatar.jpg", IsDeleted = false });
         repository.Setup(r => r.UpdateAsync(It.IsAny<User>())).ReturnsAsync((User u) => u);
 
-        var handler = new UpdateUserAvatarCommandHandler(repository.Object, cacheService.Object);
+        var handler = new UpdateUserAvatarCommandHandler(repository.Object, cacheService.Object,
+            Mock.Of<IPublishEndpoint>());
 
         Result<UserDto, DomainError> result =
             await handler.Handle(new UpdateUserAvatarCommand(1, "new-avatar.jpg"), CancellationToken.None);
@@ -35,7 +37,8 @@ public class UpdateUserAvatarCommandHandlerTests {
 
         repository.Setup(r => r.FindByIdAsync(999)).ReturnsAsync((User?)null);
 
-        var handler = new UpdateUserAvatarCommandHandler(repository.Object, cacheService.Object);
+        var handler = new UpdateUserAvatarCommandHandler(repository.Object, cacheService.Object,
+            Mock.Of<IPublishEndpoint>());
 
         Result<UserDto, DomainError> result =
             await handler.Handle(new UpdateUserAvatarCommand(999, "new-avatar.jpg"), CancellationToken.None);
@@ -50,7 +53,8 @@ public class UpdateUserAvatarCommandHandlerTests {
 
         repository.Setup(r => r.FindByIdAsync(1)).ReturnsAsync(new User { Id = 1, IsDeleted = true });
 
-        var handler = new UpdateUserAvatarCommandHandler(repository.Object, cacheService.Object);
+        var handler = new UpdateUserAvatarCommandHandler(repository.Object, cacheService.Object,
+            Mock.Of<IPublishEndpoint>());
 
         Result<UserDto, DomainError> result =
             await handler.Handle(new UpdateUserAvatarCommand(1, "new-avatar.jpg"), CancellationToken.None);

@@ -17,11 +17,12 @@ namespace TiendaApi.Api.Infrastructures;
 /// <summary>
 ///     Registra los servicios de <b>statistics</b> y sus conexiones con otros microservicios.
 ///     🎓 Historia de statistics en la serie: nació SIN base de datos (R5) y
-///     TODO lo preguntaba por Refit. La Fase B (B3) le añade <c>statistics_db</c>
-///     solo para sus COPIAS de lectura de catalog (productos, categorías y
-///     proveedores): pedidos, usuarios e histórico siguen por Refit hasta su
-///     slice correspondiente. Las lecturas que quedan en Refit se hacen con
-///     <c>Task.WhenAll</c> porque son independientes entre sí.
+///     TODO lo preguntaba por Refit. La Fase B le añade <c>statistics_db</c>
+///     con sus COPIAS de lectura: catálogo (B3) y pedidos + usuarios (B4 ·
+///     slice pedidos y usuarios). Los clients Refit que quedan (catalog,
+///     orders, identity) ya solo se usan para el <b>backfill</b> de arranque;
+///     el histórico de precios sigue yendo a historical en cada consulta (no
+///     publica eventos).
 /// </summary>
 public static class ServicesConfig {
     /// <summary>
@@ -35,12 +36,12 @@ public static class ServicesConfig {
     public static IServiceCollection AddServices(this IServiceCollection services, IConfiguration configuration) {
         Log.Information("Registrando servicios de statistics...");
 
-        // Contexto HTTP para propagar el JWT del llamante (los endpoints de
-        // usuarios y pedidos exigen ADMIN: sin el token, 401).
+        // Contexto HTTP para propagar el JWT del llamante (lo necesita el
+        // histórico de historical; las rutas de backfill son anónimas).
         services.AddHttpContextAccessor();
         services.AddTransient<AuthorizationForwardingHandler>();
 
-        // ?? Conexiones con otros servicios (REST con Refit) + reenvío de auth.
+        // ?? Clients Refit: SOLO backfill (instantánea al arranque) + histórico.
         services.AddRefitClient<ICatalogApi>()
             .ConfigureHttpClient(c => c.BaseAddress =
                 new Uri(configuration["Services:Catalog"] ?? "http://localhost:5105"))

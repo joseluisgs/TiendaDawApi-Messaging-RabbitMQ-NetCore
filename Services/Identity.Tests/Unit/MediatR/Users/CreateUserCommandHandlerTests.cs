@@ -4,7 +4,9 @@ using FluentValidation;
 using FluentValidation.Results;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Moq;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Usuarios;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.MediatR.Users.Commands;
@@ -12,10 +14,22 @@ using TiendaApi.Api.MediatR.Users.Notifications;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Usuarios;
 using TiendaApi.Api.Services.Cache;
+using IPublishEndpoint = MassTransit.IPublishEndpoint;
 
 namespace TiendaApi.Tests.Unit.MediatR.Users;
 
 public class CreateUserCommandHandlerTests {
+    /// <summary>
+    ///     Contexto EF en memoria: el handler persiste la fila del outbox
+    ///     (Fase B) tras publicar el estado del usuario.
+    /// </summary>
+    private static TiendaDbContext CrearContexto() {
+        DbContextOptions<TiendaDbContext> options = new DbContextOptionsBuilder<TiendaDbContext>()
+            .UseInMemoryDatabase($"create-user-{Guid.NewGuid()}")
+            .Options;
+        return new TiendaDbContext(options);
+    }
+
     [Test]
     public async Task Handle_ComandoValido_DevuelveSuccessYPublicaNotification() {
         var repository = new Mock<IUserRepository>();
@@ -29,7 +43,7 @@ public class CreateUserCommandHandlerTests {
         repository.Setup(r => r.FindByEmailAsync(dto.Email)).ReturnsAsync((User?)null);
         repository.Setup(r => r.SaveAsync(It.IsAny<User>())).ReturnsAsync(new User { Id = 1, UserName = "juan" });
         var handler = new CreateUserCommandHandler(userManager.Object, repository.Object, validator.Object,
-            mediator.Object, cacheService.Object);
+            mediator.Object, cacheService.Object, Mock.Of<IPublishEndpoint>(), CrearContexto());
 
         Result<UserDto, DomainError> result = await handler.Handle(new CreateUserCommand(dto), CancellationToken.None);
 
@@ -49,7 +63,7 @@ public class CreateUserCommandHandlerTests {
         validator.Setup(v => v.ValidateAsync(dto, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ValidationResult([new ValidationFailure("Username", "obligatorio")]));
         var handler = new CreateUserCommandHandler(userManager.Object, repository.Object, validator.Object,
-            mediator.Object, cacheService.Object);
+            mediator.Object, cacheService.Object, Mock.Of<IPublishEndpoint>(), CrearContexto());
 
         Result<UserDto, DomainError> result = await handler.Handle(new CreateUserCommand(dto), CancellationToken.None);
 
@@ -67,7 +81,7 @@ public class CreateUserCommandHandlerTests {
         validator.Setup(v => v.ValidateAsync(dto, It.IsAny<CancellationToken>())).ReturnsAsync(new ValidationResult());
         repository.Setup(r => r.FindByUsernameAsync(dto.Username)).ReturnsAsync(new User { Id = 1, UserName = "juan" });
         var handler = new CreateUserCommandHandler(userManager.Object, repository.Object, validator.Object,
-            mediator.Object, cacheService.Object);
+            mediator.Object, cacheService.Object, Mock.Of<IPublishEndpoint>(), CrearContexto());
 
         Result<UserDto, DomainError> result = await handler.Handle(new CreateUserCommand(dto), CancellationToken.None);
 
@@ -86,7 +100,7 @@ public class CreateUserCommandHandlerTests {
         repository.Setup(r => r.FindByUsernameAsync(dto.Username)).ReturnsAsync((User?)null);
         repository.Setup(r => r.FindByEmailAsync(dto.Email)).ReturnsAsync(new User { Id = 1, Email = "juan@test.com" });
         var handler = new CreateUserCommandHandler(userManager.Object, repository.Object, validator.Object,
-            mediator.Object, cacheService.Object);
+            mediator.Object, cacheService.Object, Mock.Of<IPublishEndpoint>(), CrearContexto());
 
         Result<UserDto, DomainError> result = await handler.Handle(new CreateUserCommand(dto), CancellationToken.None);
 

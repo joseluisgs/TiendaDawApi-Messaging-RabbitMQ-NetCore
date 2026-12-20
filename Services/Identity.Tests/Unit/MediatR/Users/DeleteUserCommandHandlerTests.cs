@@ -6,6 +6,7 @@ using TiendaApi.Api.MediatR.Users.Commands;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Usuarios;
 using TiendaApi.Api.Services.Cache;
+using IPublishEndpoint = MassTransit.IPublishEndpoint;
 
 namespace TiendaApi.Tests.Unit.MediatR.Users;
 
@@ -16,7 +17,8 @@ public class DeleteUserCommandHandlerTests {
         repository.Setup(r => r.FindByIdAsync(1)).ReturnsAsync(new User { Id = 1, IsDeleted = false });
         repository.Setup(r => r.UpdateAsync(It.IsAny<User>())).ReturnsAsync((User u) => u);
         var cacheService = new Mock<ICacheService>();
-        var handler = new DeleteUserCommandHandler(repository.Object, cacheService.Object);
+        var handler = new DeleteUserCommandHandler(repository.Object, cacheService.Object,
+            Mock.Of<IPublishEndpoint>());
 
         UnitResult<DomainError> result = await handler.Handle(new DeleteUserCommand(1), CancellationToken.None);
 
@@ -28,7 +30,8 @@ public class DeleteUserCommandHandlerTests {
         var repository = new Mock<IUserRepository>();
         repository.Setup(r => r.FindByIdAsync(999)).ReturnsAsync((User?)null);
         var cacheService = new Mock<ICacheService>();
-        var handler = new DeleteUserCommandHandler(repository.Object, cacheService.Object);
+        var handler = new DeleteUserCommandHandler(repository.Object, cacheService.Object,
+            Mock.Of<IPublishEndpoint>());
 
         UnitResult<DomainError> result = await handler.Handle(new DeleteUserCommand(999), CancellationToken.None);
 
@@ -41,7 +44,8 @@ public class DeleteUserCommandHandlerTests {
         repository.Setup(r => r.FindByIdAsync(1)).ReturnsAsync(new User { Id = 1, IsDeleted = false });
         repository.Setup(r => r.UpdateAsync(It.IsAny<User>())).ReturnsAsync((User u) => u);
         var cacheService = new Mock<ICacheService>();
-        var handler = new DeleteUserCommandHandler(repository.Object, cacheService.Object);
+        var handler = new DeleteUserCommandHandler(repository.Object, cacheService.Object,
+            Mock.Of<IPublishEndpoint>());
 
         await handler.Handle(new DeleteUserCommand(1), CancellationToken.None);
 
