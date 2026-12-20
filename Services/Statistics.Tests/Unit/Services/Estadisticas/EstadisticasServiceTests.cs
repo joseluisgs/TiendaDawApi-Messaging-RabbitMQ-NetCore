@@ -25,17 +25,15 @@ namespace TiendaApi.Tests.Unit.Services.Estadisticas;
 public class EstadisticasServiceTests {
     // Se recrean en [SetUp]: cada test parte de mocks limpios (NUnit reutiliza
     // la instancia del fixture).
-    private Mock<IHistorialApi> _historial = null!;
     private Mock<IProyeccionRepository> _proyeccion = null!;
     private EstadisticasService _service = null!;
 
     [SetUp]
     public void SetUp() {
-        _historial = new Mock<IHistorialApi>();
         _proyeccion = new Mock<IProyeccionRepository>();
 
         _service = new EstadisticasService(
-            _historial.Object, _proyeccion.Object, NullLogger<EstadisticasService>.Instance);
+            _proyeccion.Object, NullLogger<EstadisticasService>.Instance);
 
         // Todo desde la proyección local: las cuatro listas visibles + pedidos.
         _proyeccion.Setup(p => p.GetCatalogosAsync())
@@ -46,6 +44,9 @@ public class EstadisticasServiceTests {
             .ReturnsAsync(0);
         _proyeccion.Setup(p => p.ExisteProductoAsync(It.IsAny<long>()))
             .ReturnsAsync(true);
+        _proyeccion.Setup(p => p.GetPreciosAsync(It.IsAny<long>(), It.IsAny<DateTime?>(),
+                It.IsAny<DateTime?>(), It.IsAny<int>()))
+            .ReturnsAsync([new PuntoSerie(DateTime.UtcNow.AddDays(-1), 1299.99m)]);
     }
 
     private static List<Producto> Productos() {
@@ -211,6 +212,21 @@ public class EstadisticasServiceTests {
         result.IsFailure.Should().BeTrue();
         result.Error.Should().BeOfType<NotFoundError>(
             "el 404 lo decide el espejo del dueño, igual que FindByIdAsync en el monolito");
+    }
+
+    [Test]
+    public async Task Precios_SerieDesdeLaProyeccion_DevuelveEstadisticas() {
+        // Fase B (slice del histórico): la serie ya NO viene de historical por
+        // Refit — sale de la copia local con los MISMOS criterios (rango + techo
+        // de 200 puntos) y la calculadora ordena igual que siempre.
+        Result<PreciosEstadisticasDto, DomainError> result = await _service.PreciosAsync(1, null, null);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value.Puntos.Should().Be(1, "la serie viene de la copia local (mockeada)");
+        result.Value.Maximo.Should().Be(1299.99m);
+        result.Value.Serie.Should().HaveCount(1);
+        _proyeccion.Verify(p => p.GetPreciosAsync(1, null, null, 200), Times.Once,
+            "la vista usa el MISMO techo de 200 puntos que usaba por Refit");
     }
 
     [Test]

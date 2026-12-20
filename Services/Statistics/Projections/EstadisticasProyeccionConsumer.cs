@@ -7,9 +7,12 @@ namespace TiendaApi.Api.Projections;
 
 /// <summary>
 ///     Consumidor que mantiene las proyecciones de Statistics a partir de los
-///     eventos de <b>catalog</b>, <b>orders</b> e <b>identity</b> (Fase B · B3-B4).
+///     eventos de <b>catalog</b>, <b>orders</b>, <b>identity</b> e
+///     <b>historical</b> (Fase B · B3-B4 + slice del histórico).
 ///     🎓 Es el otro lado del contrato: cada dueño publica el estado completo
-///     (event-carried state transfer) y aquí se hace un <c>upsert</c> por clave.
+///     (event-carried state transfer) y aquí se hace un <c>upsert</c> por clave
+///     — salvo en los PRECIOS, que son un <b>append</b> idempotente por clave
+///     compuesta (ProductoId, Fecha).
 ///     🎓 <b>Cola propia</b>: el exchange del mensaje es un fanout, así que
 ///     graphql, statistics y backup reciben cada evento POR SEPARADO (una cola
 ///     por servicio). Si compartieran cola competirían entre ellos y cada
@@ -29,7 +32,8 @@ public class EstadisticasProyeccionConsumer(
     , IConsumer<ProyectarCategoria>
     , IConsumer<ProyectarProveedor>
     , IConsumer<ProyectarPedido>
-    , IConsumer<ProyectarUsuario> {
+    , IConsumer<ProyectarUsuario>
+    , IConsumer<ProyectarPrecio> {
     /// <inheritdoc />
     public async Task Consume(ConsumeContext<ProyectarProducto> context) {
         ProyectarProducto mensaje = context.Message;
@@ -164,5 +168,34 @@ public class EstadisticasProyeccionConsumer(
         await dbContext.SaveChangesAsync(context.CancellationToken);
         logger.LogDebug("Proyección statistics: usuario {Id} '{UserName}' (borrado={Borrado})",
             mensaje.Id, mensaje.UserName, mensaje.IsDeleted);
+    }
+
+    /// <inheritdoc />
+    public async Task Consume(ConsumeContext<ProyectarPrecio> context) {
+        ProyectarPrecio mensaje = context.Message;
+
+        // APPEND con idempotencia por clave compuesta (ProductoId, Fecha): si el
+        // broker entrega el mensaje dos veces, el punto ya está y no se duplica.
+        // La cola es serial (ConcurrentMessageLimit = 1), así que no hay carrera
+        // entre el comprobado y el insert.
+        bool existe = await dbContext.Precios
+            .AnyAsync(p => p.ProductoId == mensaje.ProductoId && p.Fecha == mensaje.Fecha,
+                context.CancellationToken);
+
+        if (existe) {
+            logger.LogDebug("Proyección statistics: punto duplicado ignorado ({ProductoId} @ {Fecha})",
+                mensaje.ProductoId, mensaje.Fecha);
+            return;
+        }
+
+        dbContext.Precios.Add(new PrecioProyeccion {
+            ProductoId = mensaje.ProductoId,
+            Fecha = mensaje.Fecha,
+            Precio = mensaje.Precio
+        });
+
+        await dbContext.SaveChangesAsync(context.CancellationToken);
+        logger.LogDebug("Proyección statistics: precio {Precio} del producto {ProductoId} @ {Fecha}",
+            mensaje.Precio, mensaje.ProductoId, mensaje.Fecha);
     }
 }

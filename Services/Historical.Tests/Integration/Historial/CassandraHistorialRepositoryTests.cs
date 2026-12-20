@@ -58,7 +58,7 @@ public class CassandraHistorialRepositoryTests {
 
     [Test]
     public async Task RegistrarPrecio_EscribeEnLasDosTablas_QA_Y_QC() {
-        await _repositorio.RegistrarPrecioAsync(ProductoDual, 1299.99m);
+        await _repositorio.RegistrarPrecioAsync(ProductoDual, 1299.99m, DateTime.UtcNow);
 
         // Q-A: el punto aparece en la serie del producto.
         IReadOnlyList<HistorialPrecioDto> serie =

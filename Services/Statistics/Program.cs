@@ -90,7 +90,7 @@ try {
     Log.Information("URL:      {Urls}", builder.Configuration["Urls"]);
     Log.Information("PUBLICO:  /api/v1/estadisticas (ADMIN)");
     Log.Information("BD:       statistics_db — proyección de catalog, pedidos y usuarios (Fase B)");
-    Log.Information("REFIT:    historical (histórico de precios) · backfill de catalog/orders/identity");
+    Log.Information("REFIT:    solo backfill (catalog, orders, identity, historical) — ninguna lectura en runtime");
     Log.Information("BUS:      escucha Proyectar{Producto,Categoria,Proveedor,Pedido,Usuario} en statistics_db");
     Log.Information("=================================================================");
 

@@ -139,7 +139,7 @@ flowchart TD
 | **orders** | Pedidos (admin y `/me`), estados, hub SignalR de pedidos | `/api/v1/pedidos/*` | MongoDB `orders_db` | 5106 |
 | **historical** | Histórico de precios y feed (TTL 180 días); lo consumen catalog e identity por Refit | (interno) | Cassandra | 5103 |
 | **email** | Cola de envío de emails (bienvenida, pedidos, producto creado, reportes) | (interno) | — (SMTP) | 5104 |
-| **statistics** | Las 9 consultas de estadísticas: catálogo desde su proyección (Fase B), el resto por Refit | `/api/v1/estadisticas/*` | PostgreSQL `statistics_db` (proyección de catalog) + Refit (orders, identity, historical) | 5107 |
+| **statistics** | Las 9 consultas de estadísticas: **TODO desde su proyección** (Fase B) — sin Refit en runtime | `/api/v1/estadisticas/*` | PostgreSQL `statistics_db` (proyecciones de catalog, orders, identity e historical) | 5107 |
 | **backup** | Export/import/formatos: el **export** lee su copia (Fase B) y el **import** pide a catalog que escriba | `/api/v1/backup/*` | PostgreSQL `backup_db` (proyección de catalog) + Refit (backfill e import) | 5108 |
 | **graphql** | BFF: mismas queries/mutations del monolito; lee sus copias (Fase B) y muta a los dueños por Refit | `/graphql` | PostgreSQL `graphql_db` (proyección de catalog y orders) | 5109 |
 | **storage** | Imágenes subidas (dueño de los ficheros) | `/storage/*`, `/images/*` | Ficheros `uploads/` | 5102 |

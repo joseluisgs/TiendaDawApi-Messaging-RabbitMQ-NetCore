@@ -70,6 +70,32 @@ public class ProyeccionRepository(ProyeccionDbContext dbContext) : IProyeccionRe
     }
 
     /// <inheritdoc />
+    public async Task<List<PuntoSerie>> GetPreciosAsync(long productoId, DateTime? desde, DateTime? hasta,
+        int limit, CancellationToken cancellationToken = default) {
+        // Mismos criterios que la ruta interna de historical: rango sobre la
+        // clustering key, orden descendente (más reciente primero) y techo de
+        // puntos — la calculadora ordena ascendente por su cuenta.
+        IQueryable<PrecioProyeccion> query = dbContext.Precios
+            .AsNoTracking()
+            .Where(p => p.ProductoId == productoId);
+
+        if (desde.HasValue) {
+            query = query.Where(p => p.Fecha >= desde.Value);
+        }
+
+        if (hasta.HasValue) {
+            query = query.Where(p => p.Fecha <= hasta.Value);
+        }
+
+        List<PrecioProyeccion> puntos = await query
+            .OrderByDescending(p => p.Fecha)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+
+        return puntos.Select(p => new PuntoSerie(p.Fecha, p.Precio)).ToList();
+    }
+
+    /// <inheritdoc />
     public Task<int> CountProductosBorradosAsync(CancellationToken cancellationToken = default) {
         return dbContext.Productos
             .CountAsync(p => p.IsDeleted, cancellationToken);

@@ -1,6 +1,8 @@
+using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
 using FluentAssertions;
 using FluentAssertions.Specialized;
+using MassTransit;
 using Microsoft.Extensions.Logging;
 using Moq;
 using TiendaApi.Api.Dtos.Historial;
@@ -16,15 +18,21 @@ namespace TiendaApi.Tests.Unit.Services.Historial;
 ///     producto (la certifica catalog, el dueño, antes de llamar) — aquí solo se
 ///     validan los parámetros (rango de fechas, límite, nombre) y se sirven las
 ///     series. "Cassandra caído" nunca lanza: responde vacío (modo degradado).
+///     🎓 Fase B (slice del histórico): además de escribir, publica
+///     `ProyectarPrecio` para la copia de statistics — mejor esfuerzo y solo si
+///     el punto quedó guardado.
 /// </summary>
 public class HistorialServiceTests {
     private Mock<IHistorialRepository> _repository = null!;
+    private Mock<IPublishEndpoint> _publish = null!;
     private HistorialService _service = null!;
 
     [SetUp]
     public void Setup() {
         _repository = new Mock<IHistorialRepository>();
-        _service = new HistorialService(_repository.Object, Mock.Of<ILogger<HistorialService>>());
+        _publish = new Mock<IPublishEndpoint>();
+        _service = new HistorialService(_repository.Object, _publish.Object,
+            Mock.Of<ILogger<HistorialService>>());
     }
 
     #region GetHistorialPreciosAsync
@@ -177,8 +185,44 @@ public class HistorialServiceTests {
         UnitResult<DomainError> result = await _service.RegistrarPrecioAsync(1, 1299.99m);
 
         result.IsSuccess.Should().BeTrue();
-        // Dual-write: la escritura pasa por el repositorio (Q-A + Q-C).
-        _repository.Verify(r => r.RegistrarPrecioAsync(1, 1299.99m), Times.Once);
+        // Dual-write: la escritura pasa por el repositorio (Q-A + Q-C) con la
+        // fecha que genera el servicio.
+        _repository.Verify(r => r.RegistrarPrecioAsync(1, 1299.99m, It.IsAny<DateTime>()), Times.Once);
+    }
+
+    [Test]
+    public async Task RegistrarPrecio_Ok_PublicaProyectarPrecioConLaMismaFecha() {
+        // Fase B: el punto guardado y el publicado deben llevar la MISMA fecha
+        // — es la clave (ProductoId, Fecha) de la copia de statistics.
+        DateTime? fechaPublicada = null;
+        _publish.Setup(p => p.Publish(It.IsAny<ProyectarPrecio>(), It.IsAny<CancellationToken>()))
+            .Callback<ProyectarPrecio, CancellationToken>((m, _) => fechaPublicada = m.Fecha)
+            .Returns(Task.CompletedTask);
+
+        UnitResult<DomainError> result = await _service.RegistrarPrecioAsync(1, 1299.99m);
+
+        result.IsSuccess.Should().BeTrue();
+        _publish.Verify(p => p.Publish(
+                It.Is<ProyectarPrecio>(m => m.ProductoId == 1 && m.Precio == 1299.99m),
+                It.IsAny<CancellationToken>()),
+            Times.Once, "el servicio publica el punto tras guardarlo");
+        fechaPublicada.Should().NotBeNull("el mensaje debe llevar la fecha del punto");
+        _repository.Verify(r => r.RegistrarPrecioAsync(1, 1299.99m, fechaPublicada!.Value), Times.Once,
+            "la fecha publicada es EXACTAMENTE la que se escribió en Cassandra");
+    }
+
+    [Test]
+    public async Task RegistrarPrecio_SinGuardar_NoPublica() {
+        // Si Cassandra no guarda, la copia NUNCA debe tener un punto que la
+        // fuente no tenga: no se publica nada.
+        _repository.Setup(r => r.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<decimal>(), It.IsAny<DateTime>()))
+            .ThrowsAsync(new InvalidOperationException("Nodo caído"));
+
+        UnitResult<DomainError> result = await _service.RegistrarPrecioAsync(1, 1299.99m);
+
+        result.IsSuccess.Should().BeTrue("el camino degradado sigue devolviendo success");
+        _publish.Verify(p => p.Publish(It.IsAny<ProyectarPrecio>(), It.IsAny<CancellationToken>()),
+            Times.Never, "sin punto guardado no hay punto que proyectar");
     }
 
     [Test]
@@ -187,7 +231,8 @@ public class HistorialServiceTests {
 
         result.IsFailure.Should().BeTrue();
         result.Error.Should().BeOfType<ValidationError>();
-        _repository.Verify(r => r.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<decimal>()), Times.Never);
+        _repository.Verify(r => r.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<decimal>(), It.IsAny<DateTime>()),
+            Times.Never);
     }
 
     [Test]
@@ -196,14 +241,15 @@ public class HistorialServiceTests {
 
         result.IsFailure.Should().BeTrue();
         result.Error.Should().BeOfType<ValidationError>();
-        _repository.Verify(r => r.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<decimal>()), Times.Never);
+        _repository.Verify(r => r.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<decimal>(), It.IsAny<DateTime>()),
+            Times.Never);
     }
 
     [Test]
     public async Task RegistrarPrecio_CassandraCaida_NoLanza_DevuelveSuccess() {
         // Degradado igual que PrecioHistoricoHandler del monolito: el alta o el
         // cambio de precio del consumidor NUNCA debe fallar por Cassandra.
-        _repository.Setup(r => r.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<decimal>()))
+        _repository.Setup(r => r.RegistrarPrecioAsync(It.IsAny<long>(), It.IsAny<decimal>(), It.IsAny<DateTime>()))
             .ThrowsAsync(new InvalidOperationException("Nodo caído"));
 
         Func<Task<UnitResult<DomainError>>> act = async () => await _service.RegistrarPrecioAsync(1, 1299.99m);

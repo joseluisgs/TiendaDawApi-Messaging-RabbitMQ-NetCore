@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Common;
+using TiendaApi.Api.Dtos.Historial;
 using TiendaApi.Api.Services.Catalog;
+using TiendaApi.Api.Services.Historial;
 using TiendaApi.Api.Services.Identity;
 using TiendaApi.Api.Services.Orders;
 
@@ -64,10 +66,11 @@ public static class ProyeccionInitializerExtensions {
             int usuarios = await db.Usuarios.AnyAsync()
                 ? 0
                 : await InstantaneaUsuariosAsync(scope);
+            int precios = await ImportarPreciosAsync(scope);
 
             logger.LogInformation(
-                "✅ Proyección de statistics lista ({Productos} productos, {Categorias} categorías, {Proveedores} proveedores, {Pedidos} pedidos y {Usuarios} usuarios importados)",
-                productos, categorias, proveedores, pedidos, usuarios);
+                "✅ Proyección de statistics lista ({Productos} productos, {Categorias} categorías, {Proveedores} proveedores, {Pedidos} pedidos, {Usuarios} usuarios y {Precios} puntos de precio importados)",
+                productos, categorias, proveedores, pedidos, usuarios, precios);
         } catch (Exception ex) {
             // No bloquea el arranque: las vistas devolverán vacío hasta que
             // el dueño vuelva y se reintente en el próximo reinicio.
@@ -310,5 +313,63 @@ public static class ProyeccionInitializerExtensions {
 
         await db.SaveChangesAsync();
         return usuarios.Count;
+    }
+
+    /// <summary>
+    ///     Importa las series de precios de TODOS los productos desde la ruta
+    ///     INTERNA de historical (slice del histórico).
+    ///     🎓 <b>Reanudable POR PRODUCTO</b>: si un producto ya tiene puntos en la
+    ///     copia, se salta — un corte a mitad no pierde lo importado ni lo repite.
+    ///     🎓 <b>Ventanas de 200</b>: la fuente limita cada consulta a 200 puntos
+    ///     (el mismo techo que usa la vista) y devuelve la serie de más reciente a
+    ///     más antiguo; se pide moviendo <c>hasta</c> hacia atrás hasta agotarla —
+    ///     copia EXACTA sin tocar el contrato del dueño.
+    /// </summary>
+    /// <param name="scope">Alcance DI del servicio.</param>
+    /// <returns>Puntos de precio importados.</returns>
+    private static async Task<int> ImportarPreciosAsync(IServiceScope scope) {
+        IHistorialApi historialApi = scope.ServiceProvider.GetRequiredService<IHistorialApi>();
+        ProyeccionDbContext db = scope.ServiceProvider.GetRequiredService<ProyeccionDbContext>();
+
+        int total = 0;
+        List<long> productos = await db.Productos.Select(p => p.Id).ToListAsync();
+
+        foreach (long productoId in productos) {
+            // Reanudabilidad por producto (los precios NO son una tabla con
+            // AnyAsync global: cada producto se importa solo si está vacío).
+            if (await db.Precios.AnyAsync(p => p.ProductoId == productoId)) {
+                continue;
+            }
+
+            DateTime? hasta = null;
+            while (true) {
+                List<HistorialPrecioDto>? ventana =
+                    await historialApi.GetHistorialPreciosAsync(productoId, null, hasta, 200);
+                if (ventana is null || ventana.Count == 0) {
+                    break;
+                }
+
+                foreach (HistorialPrecioDto punto in ventana) {
+                    db.Precios.Add(new PrecioProyeccion {
+                        ProductoId = productoId,
+                        Fecha = punto.Fecha,
+                        Precio = punto.Precio
+                    });
+                    total++;
+                }
+
+                await db.SaveChangesAsync();
+
+                if (ventana.Count < 200) {
+                    break;
+                }
+
+                // Siguiente ventana: un tick por debajo del punto más antiguo
+                // (la serie viene en orden descendente, sin solapamiento).
+                hasta = ventana.Min(p => p.Fecha).AddTicks(-1);
+            }
+        }
+
+        return total;
     }
 }

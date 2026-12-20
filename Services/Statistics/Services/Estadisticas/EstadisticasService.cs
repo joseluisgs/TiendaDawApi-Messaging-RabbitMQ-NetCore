@@ -1,12 +1,10 @@
 using CSharpFunctionalExtensions;
 using TiendaApi.Api.Dtos.Estadisticas;
-using TiendaApi.Api.Dtos.Historial;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Errors.Estadisticas;
 using TiendaApi.Api.Errors.Productos;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Projections;
-using TiendaApi.Api.Services.Historial;
 
 namespace TiendaApi.Api.Services.Estadisticas;
 
@@ -16,15 +14,15 @@ namespace TiendaApi.Api.Services.Estadisticas;
 ///     ventana → pasarlos por <see cref="EstadisticasCalculator" /> → devolver el DTO.
 ///     ⚠️ Diferencia con el monolito (R5 — una BD por microservicio): aquí NO hay
 ///     repositorios de dominio. La Fase B cambia TODAS las piezas de lectura: el
-///     catálogo (B3), los pedidos y los usuarios (B4 · slice pedidos y usuarios)
-///     se leen de la proyección local <c>statistics_db</c> en vez de pedírselos a
-///     los dueños por Refit en cada cálculo. Sigue por Refit SOLO el histórico de
-///     precios (historical no publica eventos). El <b>calculador no se toca</b>:
-///     el repositorio devuelve los MISMOS modelos de dominio que devolvía el
-///     mapeo de snapshots, así los números salen idénticos a los del monolito.
+///     catálogo (B3), los pedidos y los usuarios (B4) y el histórico de precios
+///     (slice del histórico) se leen de la proyección local <c>statistics_db</c>
+///     en vez de pedírselos a los dueños por Refit en cada cálculo — <b>statistics
+///     ya no llama a nadie en tiempo de ejecución</b>: los clients Refit solo
+///     quedan para los backfills de arranque. El <b>calculador no se toca</b>: el
+///     repositorio devuelve los MISMOS modelos de dominio que devolvía el mapeo
+///     de snapshots, así los números salen idénticos a los del monolito.
 /// </summary>
 public class EstadisticasService(
-    IHistorialApi historialApi,
     IProyeccionRepository proyeccion,
     ILogger<EstadisticasService> logger
 ) : IEstadisticasService {
@@ -180,12 +178,14 @@ public class EstadisticasService(
                 ProductoError.NotFound(productoId));
         }
 
-        List<HistorialPrecioDto>? serie = await historialApi.GetHistorialPreciosAsync(
+        // La copia local devuelve la serie con los MISMOS criterios que la ruta
+        // interna de historical (rango desde/hasta, orden descendente, techo de
+        // 200 puntos); la calculadora la ordena ascendente para calcular la
+        // variación — mismo resultado numérico que por Refit.
+        List<PuntoSerie> serie = await proyeccion.GetPreciosAsync(
             productoId, desde, hasta, LimiteHistorialPrecios);
 
-        // El repositorio devuelve la serie de más reciente a más antigua; la
-        // calculadora la ordena ascendente para calcular la variación.
-        var puntos = (serie ?? [])
+        var puntos = serie
             .Select(h => new PuntoPrecioDto(h.Fecha, (decimal)Math.Round(h.Precio, 2)))
             .ToList();
 
@@ -194,8 +194,7 @@ public class EstadisticasService(
     }
 
     // ────────────────────────────────────────────────────────────
-    // Carga de datos: TODO desde la proyección local (B3-B4);
-    // solo el histórico de precios sigue yendo a historical por Refit
+    // Carga de datos: TODO desde la proyección local (Fase B completa)
     // ────────────────────────────────────────────────────────────
 
     /// <summary>
