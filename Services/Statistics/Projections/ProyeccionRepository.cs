@@ -1,14 +1,15 @@
 using Microsoft.EntityFrameworkCore;
+using MongoDB.Bson;
 using TiendaApi.Api.Data;
 using TiendaApi.Api.Models;
 
 namespace TiendaApi.Api.Projections;
 
 /// <summary>
-///     Lado de LECTURA de las proyecciones de Statistics (Fase B · B3).
-///     🎓 Sustituye a los tres <c>Task.WhenAll</c> de Refit contra catalog que
-///     hacía <c>CargarCatalogosAsync</c>: statistics consulta su propia
-///     <c>statistics_db</c> en vez de pedírselo al dueño en cada vista.
+///     Lado de LECTURA de las proyecciones de Statistics (Fase B · B3-B4).
+///     🎓 Sustituye los <c>Task.WhenAll</c> de Refit contra catalog, orders e
+///     identity que hacía el servicio: statistics consulta su propia
+///     <c>statistics_db</c> en vez de pedírselo a los dueños en cada vista.
 ///     🎓 Se filtra <c>!IsDeleted</c> en TODAS las listas: el dueño marca el
 ///     borrado lógico en sus eventos y aquí simplemente deja de aparecer —
 ///     el mismo contrato que tenían los listados públicos por Refit.
@@ -19,7 +20,7 @@ public class ProyeccionRepository(ProyeccionDbContext dbContext) : IProyeccionRe
     /// <inheritdoc />
     public async Task<CatalogoProyecciones> GetCatalogosAsync(
         CancellationToken cancellationToken = default) {
-        // Tres consultas en secuencia sobre el MISMO contexto: al ser local
+        // Consultas en secuencia sobre el MISMO contexto: al ser local
         // (milisegundos) no hace falta paralelizar, y así no se depende de que
         // EF Core serialice las operaciones de un DbContext compartido.
         List<ProductoProyeccion> productos = await dbContext.Productos
@@ -40,10 +41,32 @@ public class ProyeccionRepository(ProyeccionDbContext dbContext) : IProyeccionRe
             .OrderBy(p => p.Codigo)
             .ToListAsync(cancellationToken);
 
+        List<UsuarioProyeccion> usuarios = await dbContext.Usuarios
+            .AsNoTracking()
+            .Where(u => !u.IsDeleted)
+            .OrderBy(u => u.Id)
+            .ToListAsync(cancellationToken);
+
         return new CatalogoProyecciones(
             productos.Select(A.D).ToList(),
             categorias.Select(A.D).ToList(),
-            proveedores.Select(A.D).ToList());
+            proveedores.Select(A.D).ToList(),
+            usuarios.Select(u => new UsuarioProyectado(u.Id, u.UserName, u.CreatedAt)).ToList());
+    }
+
+    /// <inheritdoc />
+    public async Task<List<Pedido>> GetPedidosAsync(CancellationToken cancellationToken = default) {
+        // Incluye las líneas (la calculadora las recorre para unidades y
+        // rankings) y devuelve los VISIBLES — la calculadora excluye los
+        // borrados igual, pero el listado público de orders tampoco los daba.
+        List<PedidoProyeccion> pedidos = await dbContext.Pedidos
+            .AsNoTracking()
+            .Include(p => p.Items)
+            .Where(p => !p.IsDeleted)
+            .OrderByDescending(p => p.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        return pedidos.Select(A.D).ToList();
     }
 
     /// <inheritdoc />
@@ -98,6 +121,26 @@ public class ProyeccionRepository(ProyeccionDbContext dbContext) : IProyeccionRe
             return new Proveedor {
                 Codigo = f.Codigo,
                 Nombre = f.Nombre,
+                IsDeleted = f.IsDeleted,
+                CreatedAt = f.CreatedAt,
+                UpdatedAt = f.UpdatedAt
+            };
+        }
+
+        /// <summary>Fila de pedido → modelo de dominio (el de siempre).</summary>
+        public static Pedido D(PedidoProyeccion f) {
+            return new Pedido {
+                Id = ObjectId.TryParse(f.Id, out ObjectId oid) ? oid : ObjectId.GenerateNewId(),
+                UserId = f.UserId,
+                Items = f.Items.Select(i => new PedidoItem {
+                    ProductoId = i.ProductoId,
+                    NombreProducto = i.NombreProducto,
+                    Cantidad = i.Cantidad,
+                    Precio = i.Precio,
+                    Subtotal = i.Precio * i.Cantidad
+                }).ToList(),
+                Total = f.Total,
+                Estado = f.Estado,
                 IsDeleted = f.IsDeleted,
                 CreatedAt = f.CreatedAt,
                 UpdatedAt = f.UpdatedAt

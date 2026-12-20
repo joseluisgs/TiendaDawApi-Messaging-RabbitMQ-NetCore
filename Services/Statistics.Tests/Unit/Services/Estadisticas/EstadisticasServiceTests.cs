@@ -1,75 +1,51 @@
 using CSharpFunctionalExtensions;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Bson;
 using Moq;
-using TiendaApi.Api.Dtos.Common;
 using TiendaApi.Api.Dtos.Estadisticas;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Projections;
 using TiendaApi.Api.Services.Estadisticas;
 using TiendaApi.Api.Services.Historial;
-using TiendaApi.Api.Services.Identity;
-using TiendaApi.Api.Services.Orders;
 
 namespace TiendaApi.Tests.Unit.Services.Estadisticas;
 
 /// <summary>
 ///     Tests del servicio de estadísticas con los datos mockeados.
-///     🎓 en el monolito el servicio leía repositorios con
-///     los modelos de dominio ya construidos; en la variante Refit llegaban
-///     <i>snapshots</i> por JSON y había que convertirlos. Desde la Fase B (B3)
-///     el CATÁLOGO vuelve a venir como modelos de dominio, pero desde el
-///     repositorio de la proyección local (mockeado aquí); pedidos y usuarios
-///     siguen llegando como snapshots por Refit. Los errores de mapeo son
-///     SILENCIOSOS (el cálculo devuelve ceros en vez de fallar), así que se
-///     cubren explícitamente.
+///     🎓 En el monolito el servicio leía repositorios con los modelos de
+///     dominio ya construidos; en la variante Refit llegaban <i>snapshots</i>
+///     por JSON y había que convertirlos. Desde la Fase B (B3-B4) TODA la
+///     lectura (catálogo, pedidos y usuarios) viene del repositorio de la
+///     proyección local mockeado aquí — solo el histórico sigue con su client
+///     Refit. Los errores de mapeo eran SILENCIOSOS (el cálculo devolvía ceros
+///     en vez de fallar), así que se cubren explícitamente.
 /// </summary>
 public class EstadisticasServiceTests {
-    private Mock<IHistorialApi> _historial = null!;
-
     // Se recrean en [SetUp]: cada test parte de mocks limpios (NUnit reutiliza
     // la instancia del fixture).
-    private Mock<IOrdersApi> _orders = null!;
+    private Mock<IHistorialApi> _historial = null!;
     private Mock<IProyeccionRepository> _proyeccion = null!;
     private EstadisticasService _service = null!;
-    private Mock<IUsersApi> _users = null!;
 
     [SetUp]
     public void SetUp() {
-        _orders = new Mock<IOrdersApi>();
-        _users = new Mock<IUsersApi>();
         _historial = new Mock<IHistorialApi>();
         _proyeccion = new Mock<IProyeccionRepository>();
 
         _service = new EstadisticasService(
-            _orders.Object, _users.Object, _historial.Object, _proyeccion.Object,
-            NullLogger<EstadisticasService>.Instance);
+            _historial.Object, _proyeccion.Object, NullLogger<EstadisticasService>.Instance);
 
-        // Catálogos por defecto desde la proyección: las tres listas activas.
+        // Todo desde la proyección local: las cuatro listas visibles + pedidos.
         _proyeccion.Setup(p => p.GetCatalogosAsync())
-            .ReturnsAsync(new CatalogoProyecciones(Productos(), Categorias(), Proveedores()));
+            .ReturnsAsync(new CatalogoProyecciones(Productos(), Categorias(), Proveedores(), Usuarios()));
+        _proyeccion.Setup(p => p.GetPedidosAsync())
+            .ReturnsAsync(Pedidos());
         _proyeccion.Setup(p => p.CountProductosBorradosAsync())
             .ReturnsAsync(0);
         _proyeccion.Setup(p => p.ExisteProductoAsync(It.IsAny<long>()))
             .ReturnsAsync(true);
-
-        // Usuarios por Refit: página 0 con TODO y página 1 vacía — así el
-        // bucle de paginación corta bien y además se comprueba.
-        List<UsuarioSnapshot> usuarios = Usuarios();
-        _users.Setup(u => u.GetUsuariosAsync(It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync((int p, int s) => Pagina(usuarios, p));
-        _orders.Setup(o => o.GetPedidosAsync()).ReturnsAsync(Pedidos());
-    }
-
-    /// <summary>Página con todo en la 0 y vacía en las demás (corta el bucle).</summary>
-    private static PagedResult<T> Pagina<T>(List<T> items, int page) {
-        return new PagedResult<T> {
-            Items = page == 0 ? items : Enumerable.Empty<T>(),
-            TotalCount = items.Count,
-            Page = page + 1,
-            PageSize = 100
-        };
     }
 
     private static List<Producto> Productos() {
@@ -104,19 +80,33 @@ public class EstadisticasServiceTests {
         ];
     }
 
-    private static List<UsuarioSnapshot> Usuarios() {
+    private static List<UsuarioProyectado> Usuarios() {
         return [
-            new UsuarioSnapshot(1, "admin", DateTime.UtcNow.AddDays(-30)),
-            new UsuarioSnapshot(2, "userdaw", DateTime.UtcNow.AddDays(-10))
+            new UsuarioProyectado(1, "admin", DateTime.UtcNow.AddDays(-30)),
+            new UsuarioProyectado(2, "userdaw", DateTime.UtcNow.AddDays(-10))
         ];
     }
 
-    private static List<PedidoSnapshot> Pedidos() {
-        return [
-            new PedidoSnapshot("6af0b4ed01265a8f9a0bebe8", 2,
-                [new PedidoItemSnapshot(1, "Laptop Dell XPS 15", 2, 1299.99m)],
-                2599.98m, "PENDIENTE", false, DateTime.UtcNow.AddDays(-1))
-        ];
+    private static List<Pedido> Pedidos() {
+        return [PedidoCon("6af0b4ed01265a8f9a0bebe8",
+            new PedidoItem {
+                ProductoId = 1, NombreProducto = "Laptop Dell XPS 15",
+                Cantidad = 2, Precio = 1299.99m, Subtotal = 2599.98m
+            }, 2599.98m)];
+    }
+
+    /// <summary>Pedido de dominio con un solo artículo (los tests lo rellenan).</summary>
+    private static Pedido PedidoCon(string id, PedidoItem item, decimal total) {
+        return new Pedido {
+            Id = ObjectId.Parse(id),
+            UserId = 2,
+            Items = [item],
+            Total = total,
+            Estado = "PENDIENTE",
+            IsDeleted = false,
+            CreatedAt = DateTime.UtcNow.AddDays(-1),
+            UpdatedAt = DateTime.UtcNow.AddDays(-1)
+        };
     }
 
     // ────────────────────────────────────────────────────────────────
@@ -142,7 +132,7 @@ public class EstadisticasServiceTests {
 
     [Test]
     public async Task Resumen_CuentaPedidos_YRecaudacion() {
-        _orders.Setup(o => o.GetPedidosAsync()).ReturnsAsync(Pedidos());
+        _proyeccion.Setup(p => p.GetPedidosAsync()).ReturnsAsync(Pedidos());
 
         Result<ResumenEstadisticasDto, DomainError> result = await _service.ResumenAsync(null, null);
 
@@ -165,7 +155,7 @@ public class EstadisticasServiceTests {
 
     [Test]
     public async Task Clientes_ProductoFavorito_VieneDelItemDesnormalizado() {
-        _orders.Setup(o => o.GetPedidosAsync()).ReturnsAsync(Pedidos());
+        _proyeccion.Setup(p => p.GetPedidosAsync()).ReturnsAsync(Pedidos());
 
         Result<ClientesEstadisticasDto, DomainError> result = await _service.ClientesAsync(null, null, 5);
 
@@ -179,14 +169,18 @@ public class EstadisticasServiceTests {
     [Test]
     public async Task Proveedores_AgrupaPorCodigoDelProducto() {
         // Pedidos que cubren los DOS proveedores, para comprobar el cruce.
-        _orders.Setup(o => o.GetPedidosAsync()).ReturnsAsync(
+        _proyeccion.Setup(p => p.GetPedidosAsync()).ReturnsAsync(
         [
-            new PedidoSnapshot("6af0b4ed01265a8f9a0bebe8", 2,
-                [new PedidoItemSnapshot(1, "Laptop Dell XPS 15", 1, 1299.99m)],
-                1299.99m, "PENDIENTE", false, DateTime.UtcNow.AddDays(-1)),
-            new PedidoSnapshot("6af0b4ed01265a8f9a0bebe9", 2,
-                [new PedidoItemSnapshot(3, "Clean Code", 2, 42.99m)],
-                85.98m, "PENDIENTE", false, DateTime.UtcNow.AddDays(-1))
+            PedidoCon("6af0b4ed01265a8f9a0bebe8",
+                new PedidoItem {
+                    ProductoId = 1, NombreProducto = "Laptop Dell XPS 15",
+                    Cantidad = 1, Precio = 1299.99m, Subtotal = 1299.99m
+                }, 1299.99m),
+            PedidoCon("6af0b4ed01265a8f9a0bebe9",
+                new PedidoItem {
+                    ProductoId = 3, NombreProducto = "Clean Code",
+                    Cantidad = 2, Precio = 42.99m, Subtotal = 85.98m
+                }, 85.98m)
         ]);
 
         Result<ProveedoresEstadisticasDto, DomainError> result = await _service.ProveedoresAsync(null, null);

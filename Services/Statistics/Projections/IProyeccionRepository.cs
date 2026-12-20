@@ -3,22 +3,32 @@ using TiendaApi.Api.Models;
 namespace TiendaApi.Api.Projections;
 
 /// <summary>
-///     Contrato de LECTURA de las proyecciones de Statistics (Fase B · B3).
-///     🎓 Es la contraparte de <c>ICatalogApi</c>: antes statistics pedía los
-///     catálogos completos por Refit en cada cálculo, ahora lee su propia copia
-///     en <c>statistics_db</c>. Interfaz (y no clase concreta) porque es lo que
-///     se mockea en los tests del servicio.
-///     🎓 Los USUARIOS y los PEDIDOS siguen por Refit: identity aún no publica
-///     eventos y los de pedidos se migrarán en un slice siguiente.
+///     Contrato de LECTURA de las proyecciones de Statistics (Fase B · B3-B4).
+///     🎓 Es la contraparte de los clients Refit: antes statistics pedía
+///     catálogos, pedidos y usuarios por Refit en cada cálculo, ahora lee sus
+///     propias copias en <c>statistics_db</c>. Interfaz (y no clase concreta)
+///     porque es lo que se mockea en los tests del servicio.
+///     🎓 Sigue por Refit SOLO el histórico de precios (historical es
+///     consumidor de eventos, no publica — será su slice cuando toque).
 /// </summary>
 public interface IProyeccionRepository {
     /// <summary>
-    ///     Catálogo completo VISIBLE (productos, categorías y proveedores activos):
-    ///     es el equivalente a los tres listados públicos que se pedían por Refit.
+    ///     Las cuatro fuentes que cruzan las vistas (productos, categorías,
+    ///     proveedores y usuarios) VISIBLES: el equivalente a los listados que
+    ///     se pedían por Refit.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Las tres listas ya convertidas a modelos de dominio.</returns>
+    /// <returns>Las cuatro listas ya convertidas a modelos de dominio.</returns>
     Task<CatalogoProyecciones> GetCatalogosAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Todos los pedidos visibles, mapeados a los modelos de dominio.
+    ///     🎓 Antes era <c>GET /api/v1/pedidos</c> por Refit en cada vista;
+    ///     la calculadora acota el rango en memoria (mismo resultado numérico).
+    /// </summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Los pedidos de la copia local.</returns>
+    Task<List<Pedido>> GetPedidosAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     ///     Nº de productos borrados lógicamente.
@@ -42,13 +52,26 @@ public interface IProyeccionRepository {
 }
 
 /// <summary>
-///     Las tres listas del catálogo que cruzan las vistas de estadísticas,
-///     ya como modelos de dominio (el <c>EstadisticasCalculator</c> no cambia).
+///     Las cuatro listas que cruzan las vistas de estadísticas, ya como
+///     modelos de dominio (el <c>EstadisticasCalculator</c> no cambia).
 /// </summary>
 /// <param name="Productos">Productos activos.</param>
 /// <param name="Categorias">Categorías activas.</param>
 /// <param name="Proveedores">Proveedores activos.</param>
+/// <param name="Usuarios">Usuarios visibles (slice pedidos y usuarios).</param>
 public sealed record CatalogoProyecciones(
     IReadOnlyList<Producto> Productos,
     IReadOnlyList<Categoria> Categorias,
-    IReadOnlyList<Proveedor> Proveedores);
+    IReadOnlyList<Proveedor> Proveedores,
+    IReadOnlyList<UsuarioProyectado> Usuarios);
+
+/// <summary>
+///     Usuario de la copia local en el formato que usa el cálculo.
+///     🎓 Sin modelo de dominio propio en statistics: solo se necesitan la
+///     clave, el nombre y el alta (mismos campos que el viejo
+///     <c>UsuarioSnapshot</c> de Refit).
+/// </summary>
+/// <param name="Id">Clave espejo de identity.</param>
+/// <param name="UserName">Nombre de usuario.</param>
+/// <param name="CreatedAt">Alta de la cuenta (UTC).</param>
+public sealed record UsuarioProyectado(long Id, string UserName, DateTime CreatedAt);

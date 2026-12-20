@@ -10,6 +10,7 @@ using TiendaApi.Api.Dtos.Usuarios;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Services.Auth;
+using IPublishEndpoint = MassTransit.IPublishEndpoint;
 
 namespace TiendaApi.Tests.Unit.Services.Auth;
 
@@ -43,6 +44,11 @@ public class IdentityAuthServiceTests {
         _mockJwtService.Setup(x => x.GenerateToken(It.IsAny<User>()))
             .Returns("test-jwt-token");
         services.AddSingleton(_mockJwtService.Object);
+
+        // Fase B: el alta publica ProyectarUsuario por el outbox — el bus se
+        // mockea (los tests no tocan RabbitMQ) y TiendaDbContext ya está
+        // registrado arriba con EF InMemory.
+        services.AddSingleton(Mock.Of<IPublishEndpoint>());
 
         services.AddScoped<IAuthService, IdentityAuthService>();
 

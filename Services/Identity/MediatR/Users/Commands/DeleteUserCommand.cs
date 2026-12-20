@@ -1,4 +1,6 @@
+using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
+using MassTransit;
 using MediatR;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Errors.Usuarios;
@@ -19,7 +21,8 @@ public record DeleteUserCommand(long Id)
 /// </summary>
 public class DeleteUserCommandHandler(
     IUserRepository repository,
-    ICacheService cacheService)
+    ICacheService cacheService,
+    IPublishEndpoint publishEndpoint)
     : IRequestHandler<DeleteUserCommand, UnitResult<DomainError>> {
     /// <inheritdoc />
     public async Task<UnitResult<DomainError>> Handle(
@@ -30,6 +33,14 @@ public class DeleteUserCommandHandler(
         }
 
         user.IsDeleted = true;
+
+        // Fase B: el borrado lógico publica IsDeleted=true para la copia de
+        // statistics (upsert por Id; el consumidor nunca borra la fila).
+        await publishEndpoint.Publish(new ProyectarUsuario(
+            user.Id, user.UserName ?? string.Empty, user.Email, user.IsDeleted,
+            user.CreatedAt, user.UpdatedAt), cancellationToken);
+
+        // UpdateAsync → SaveChanges: usuario + outbox en la misma transacción.
         await repository.UpdateAsync(user);
 
         await cacheService.RemoveAsync($"usuarios:{request.Id}");
