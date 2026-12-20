@@ -6,11 +6,11 @@ namespace TiendaApi.Api.Infrastructures;
 
 /// <summary>
 ///     Configuración de Health Checks de <b>statistics</b>.
-///     🎓 Statistics sondea SOLO su propio proceso: las dependencias de las que
-///     sigue siendo cliente (identity, orders e historical por Refit) se
-///     sondean en SU /health, no aquí — sondearlas desde aquí acoplaría el
+///     🎓 Statistics sondea SOLO su propio proceso: los dueños de los que sigue
+///     siendo cliente para el backfill (identity, orders, catalog e historical)
+///     se sondean en SU /health, no aquí — sondearlas desde aquí acoplaría el
 ///     despliegue de statistics al de todos los demás. La proyección local
-///     (statistics_db, Fase B · B3) tampoco se sondea: es una copia de lectura
+///     (statistics_db, Fase B) tampoco se sondea: es una copia de lectura
 ///     y, si está degradada, el servicio sigue respondiendo (vacío) en vez de
 ///     caer.
 /// </summary>

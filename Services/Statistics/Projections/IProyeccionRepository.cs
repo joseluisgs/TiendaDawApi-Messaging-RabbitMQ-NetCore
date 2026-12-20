@@ -49,6 +49,22 @@ public interface IProyeccionRepository {
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>true si existe y no está borrado.</returns>
     Task<bool> ExisteProductoAsync(long id, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    ///     Serie de precios de un producto desde la copia local (slice del
+    ///     histórico).
+    ///     🎓 Sustituye a <c>GET /internal/historial/productos/{id}</c> por Refit:
+    ///     mismos criterios — puntos DEL RANGO (desde/hasta), del más reciente al
+    ///     más antiguo y con el mismo techo de <c>limit</c> que la fuente.
+    /// </summary>
+    /// <param name="productoId">Producto (parte de la clave).</param>
+    /// <param name="desde">Fecha mínima opcional.</param>
+    /// <param name="hasta">Fecha máxima opcional.</param>
+    /// <param name="limit">Máximo de puntos (la vista usa 200).</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Puntos de la copia local.</returns>
+    Task<List<PuntoSerie>> GetPreciosAsync(long productoId, DateTime? desde, DateTime? hasta, int limit,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -75,3 +91,12 @@ public sealed record CatalogoProyecciones(
 /// <param name="UserName">Nombre de usuario.</param>
 /// <param name="CreatedAt">Alta de la cuenta (UTC).</param>
 public sealed record UsuarioProyectado(long Id, string UserName, DateTime CreatedAt);
+
+/// <summary>
+///     Un punto de la serie de precios desde la copia local.
+///     🎓 Mismos campos que el <c>HistorialPrecioDto</c> que devolvía Refit —
+///     la vista los redondea igual que antes.
+/// </summary>
+/// <param name="Fecha">Instante del punto (UTC).</param>
+/// <param name="Precio">Precio en ese instante.</param>
+public sealed record PuntoSerie(DateTime Fecha, decimal Precio);

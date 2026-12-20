@@ -96,13 +96,14 @@ public class CassandraHistorialRepository(ISession session) : IHistorialReposito
     }
 
     /// <inheritdoc />
-    public async Task RegistrarPrecioAsync(long productoId, decimal precio) {
-        DateTime ahora = DateTime.UtcNow;
+    public async Task RegistrarPrecioAsync(long productoId, decimal precio, DateTime fecha) {
+        // La fecha la aporta el servicio (misma que publica en ProyectarPrecio):
+        // la clave del punto en Cassandra y en la copia de statistics coincide.
 
         // 1) Q-A: una fila más en el histórico del producto (append-only, sin updates).
         await _historial.Insert(new HistorialPrecioPorProducto {
             ProductoId = productoId,
-            Fecha = ahora,
+            Fecha = fecha,
             Precio = precio
         }).ExecuteAsync();
 
@@ -111,7 +112,7 @@ public class CassandraHistorialRepository(ISession session) : IHistorialReposito
         // Cassandra prioriza la escritura rápida sobre la atomicidad repartida.
         await session.ExecuteAsync(new SimpleStatement(
             "INSERT INTO cambios_precio_por_fecha (fecha, producto_id, precio) VALUES (?, ?, ?)",
-            new LocalDate(ahora.Year, ahora.Month, ahora.Day),
+            new LocalDate(fecha.Year, fecha.Month, fecha.Day),
             productoId,
             precio));
     }

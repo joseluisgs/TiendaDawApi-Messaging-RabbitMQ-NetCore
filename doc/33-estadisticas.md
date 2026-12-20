@@ -12,9 +12,9 @@
 > específicos de esta arquitectura (ver [35 · Arquitectura](35-arquitectura-microservicios.md)).
 
 > **En la arquitectura de microservicios:** las estadísticas son un
-> **microservicio** (`Services/Statistics`) que desde la Fase B (B3) tiene su
-> propia **proyección** del catálogo (`statistics_db`) en vez de preguntar por
-> Refit; identity, orders y historical siguen llegando por Refit (reenviando el
-> JWT del llamante). Los cálculos aquí documentados son **idénticos**. Ver
-> [35 §35.3](35-arquitectura-microservicios.md) y
-> [39 §39.13.3](39-mensajeria-rabbitmq-masstransit.md).
+> **microservicio** (`Services/Statistics`) que desde la Fase B lee **todo** de
+> su propia proyección (`statistics_db`: catálogo, pedidos, usuarios y series
+> de precios) — **sin llamadas Refit en runtime**; los clients Refit solo quedan
+> para los backfills de arranque. Los cálculos aquí documentados son
+> **idénticos**. Ver [35 §35.3](35-arquitectura-microservicios.md) y
+> [39 §39.13](39-mensajeria-rabbitmq-masstransit.md).

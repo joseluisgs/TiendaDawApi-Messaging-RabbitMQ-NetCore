@@ -155,6 +155,23 @@ public class PedidoItemProyeccion {
 }
 
 /// <summary>
+///     Fila de la PROYECCIÓN de una serie de precios (Fase B · slice del
+///     histórico). 🎓 <b>Append, no upsert</b>: cada punto es una fila nueva y
+///     la clave compuesta (ProductoId, Fecha) es la que hace idempotente el
+///     consumo — si el broker repite el mensaje, el punto ya existe.
+/// </summary>
+public class PrecioProyeccion {
+    /// <summary>Producto (parte de la clave primaria, espejo de catalog).</summary>
+    public long ProductoId { get; set; }
+
+    /// <summary>Instante del punto UTC (parte de la clave primaria).</summary>
+    public DateTime Fecha { get; set; }
+
+    /// <summary>Precio en ese instante (decimal).</summary>
+    public decimal Precio { get; set; }
+}
+
+/// <summary>
 ///     Base de datos de las proyecciones de Statistics (Fase B · B3-B4).
 ///     🎓 Primer cambio de arquitectura de statistics en la serie: hasta ahora
 ///     era el único agregador SIN base de datos (R5) — todo lo preguntaba por
@@ -182,6 +199,9 @@ public class ProyeccionDbContext(DbContextOptions<ProyeccionDbContext> options)
 
     /// <summary>Líneas de pedido copiadas aquí.</summary>
     public DbSet<PedidoItemProyeccion> PedidoItems => Set<PedidoItemProyeccion>();
+
+    /// <summary>Puntos de serie de precios copiados aquí (slice del histórico).</summary>
+    public DbSet<PrecioProyeccion> Precios => Set<PrecioProyeccion>();
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
@@ -235,6 +255,15 @@ public class ProyeccionDbContext(DbContextOptions<ProyeccionDbContext> options)
         modelBuilder.Entity<PedidoItemProyeccion>(e => {
             e.ToTable("pedido_items_proyeccion");
             e.HasKey(x => x.Id); // autogenerado: es una fila espejo, no un dominio
+        });
+
+        modelBuilder.Entity<PrecioProyeccion>(e => {
+            e.ToTable("precios_proyeccion");
+            // Clave compuesta (ProductoId, Fecha): ES la idempotencia del
+            // append — un mensaje repetido choca contra la clave y se descarta.
+            e.HasKey(x => new { x.ProductoId, x.Fecha });
+            e.Property(x => x.ProductoId).ValueGeneratedNever();
+            e.Property(x => x.Fecha).ValueGeneratedNever();
         });
     }
 }
