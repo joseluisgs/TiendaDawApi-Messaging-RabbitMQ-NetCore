@@ -78,7 +78,84 @@ public class ProveedorProyeccion {
 }
 
 /// <summary>
-///     Base de datos de las proyecciones de Statistics (Fase B · B3).
+///     Fila de la PROYECCIÓN de usuarios en <c>statistics_db</c> (slice pedidos
+///     y usuarios). 🎓 Campos LEAN: solo los que cruzan las vistas (total de
+///     usuarios, altas del periodo y el nombre del ranking de clientes) — la
+///     contraseña nunca viaja en el evento ni vive aquí.
+/// </summary>
+public class UsuarioProyeccion {
+    /// <summary>Id espejo de identity (no es identidad: llega en el evento).</summary>
+    public long Id { get; set; }
+
+    /// <summary>Nombre de usuario (clave del ranking de clientes).</summary>
+    public string UserName { get; set; } = string.Empty;
+
+    /// <summary>Correo electrónico (lo trae el evento por completitud).</summary>
+    public string? Email { get; set; }
+
+    /// <summary>Borrado lógico: true = fuera de los listados y del total.</summary>
+    public bool IsDeleted { get; set; }
+
+    /// <summary>Alta de la cuenta en identity (UTC).</summary>
+    public DateTime CreatedAt { get; set; }
+
+    /// <summary>Última modificación en identity (UTC).</summary>
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>Fila de la PROYECCIÓN de pedidos en <c>statistics_db</c>.</summary>
+public class PedidoProyeccion {
+    /// <summary>Id espejo del ObjectId de orders (string, ValueGeneratedNever).</summary>
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>Comprador (cruce con la copia de usuarios).</summary>
+    public long UserId { get; set; }
+
+    /// <summary>Total del pedido (dinero = decimal).</summary>
+    public decimal Total { get; set; }
+
+    /// <summary>Estado del pedido (embudo de estados).</summary>
+    public string Estado { get; set; } = string.Empty;
+
+    /// <summary>Borrado lógico: la calculadora lo excluye de todo.</summary>
+    public bool IsDeleted { get; set; }
+
+    /// <summary>Alta del pedido en orders (UTC): define la ventana.</summary>
+    public DateTime CreatedAt { get; set; }
+
+    /// <summary>Última modificación en orders (UTC).</summary>
+    public DateTime UpdatedAt { get; set; }
+
+    /// <summary>Líneas del pedido (se reemplazan enteras con cada evento).</summary>
+    public List<PedidoItemProyeccion> Items { get; set; } = [];
+}
+
+/// <summary>Fila de una línea de pedido en la proyección.</summary>
+public class PedidoItemProyeccion {
+    /// <summary>Clave autogenerada de la fila espejo.</summary>
+    public long Id { get; set; }
+
+    /// <summary>Pedido al que pertenece (FK en cascada).</summary>
+    public string PedidoId { get; set; } = string.Empty;
+
+    /// <summary>Producto comprado.</summary>
+    public long ProductoId { get; set; }
+
+    /// <summary>Nombre congelado al comprar.</summary>
+    public string NombreProducto { get; set; } = string.Empty;
+
+    /// <summary>Unidades.</summary>
+    public int Cantidad { get; set; }
+
+    /// <summary>Precio unitario (decimal).</summary>
+    public decimal Precio { get; set; }
+
+    /// <summary>Subtotal de la línea (decimal).</summary>
+    public decimal Subtotal { get; set; }
+}
+
+/// <summary>
+///     Base de datos de las proyecciones de Statistics (Fase B · B3-B4).
 ///     🎓 Primer cambio de arquitectura de statistics en la serie: hasta ahora
 ///     era el único agregador SIN base de datos (R5) — todo lo preguntaba por
 ///     Refit. Con la Fase B gana <c>statistics_db</c> (mismo PostgreSQL de
@@ -96,6 +173,15 @@ public class ProyeccionDbContext(DbContextOptions<ProyeccionDbContext> options)
 
     /// <summary>Proveedores de catalog copiados aquí.</summary>
     public DbSet<ProveedorProyeccion> Proveedores => Set<ProveedorProyeccion>();
+
+    /// <summary>Usuarios de identity copiados aquí (slice pedidos y usuarios).</summary>
+    public DbSet<UsuarioProyeccion> Usuarios => Set<UsuarioProyeccion>();
+
+    /// <summary>Pedidos de orders copiados aquí (slice pedidos y usuarios).</summary>
+    public DbSet<PedidoProyeccion> Pedidos => Set<PedidoProyeccion>();
+
+    /// <summary>Líneas de pedido copiadas aquí.</summary>
+    public DbSet<PedidoItemProyeccion> PedidoItems => Set<PedidoItemProyeccion>();
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
@@ -123,6 +209,32 @@ public class ProyeccionDbContext(DbContextOptions<ProyeccionDbContext> options)
             e.ToTable("proveedores_proyeccion");
             e.HasKey(x => x.Codigo);
             e.HasIndex(x => x.IsDeleted);
+        });
+
+        // ── Slice pedidos y usuarios (Fase B · B4) ────────────────────────
+
+        modelBuilder.Entity<UsuarioProyeccion>(e => {
+            e.ToTable("usuarios_proyeccion");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever(); // espejo de identity
+            e.HasIndex(x => x.IsDeleted);
+        });
+
+        modelBuilder.Entity<PedidoProyeccion>(e => {
+            e.ToTable("pedidos_proyeccion");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever(); // espejo del ObjectId
+            e.HasIndex(x => x.UserId);                  // filtra por comprador
+            e.HasIndex(x => x.IsDeleted);
+            e.HasMany(x => x.Items)
+                .WithOne()
+                .HasForeignKey(x => x.PedidoId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<PedidoItemProyeccion>(e => {
+            e.ToTable("pedido_items_proyeccion");
+            e.HasKey(x => x.Id); // autogenerado: es una fila espejo, no un dominio
         });
     }
 }

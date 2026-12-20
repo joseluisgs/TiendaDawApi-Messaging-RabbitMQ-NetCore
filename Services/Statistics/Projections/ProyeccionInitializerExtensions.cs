@@ -2,29 +2,31 @@ using Microsoft.EntityFrameworkCore;
 using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Common;
 using TiendaApi.Api.Services.Catalog;
+using TiendaApi.Api.Services.Identity;
+using TiendaApi.Api.Services.Orders;
 
 namespace TiendaApi.Api.Projections;
 
 /// <summary>
-///     Arranque de la base de datos de proyecciones y su BACKFILL (Fase B · B3).
+///     Arranque de la base de datos de proyecciones y su BACKFILL (Fase B · B3-B4).
 ///     🎓 <b>Por qué hace falta el backfill</b>: una proyección nueva está VACÍA
 ///     y las vistas de estadísticas (y los tests E2E) esperan los mismos números
 ///     que el primer día. Al arrancar, si la proyección está vacía, se importa
-///     una <b>instantánea</b> de catalog por REST —una sola vez— y a partir de
-///     ahí solo llegan eventos. Es el mismo contrato de idempotencia que los
+///     una <b>instantánea</b> de los dueños por REST —una sola vez— y a partir
+///     de ahí solo llegan eventos. Es el mismo contrato de idempotencia que los
 ///     <c>Seeder</c> del resto de servicios.
-///     🎓 <b>Por qué por pull y no porque catalog empuje</b>: catalog siembra sus
-///     datos al arrancar (5º) y la cola de statistics aún no existe entonces
-///     (8º) → RabbitMQ descarta los mensajes (exchange sin binding, medido en
-///     B2 con los pedidos). La instantánea no depende del orden de arranque.
-///     🎓 Si catalog no está disponible al arrancar, la instantánea se omite y se
-///     reintenta en el próximo arranque (mismo criterio que el resto de siembras:
-///     un fallo de proyección no debe tumbar el servicio).
+///     🎓 <b>Por qué por pull y no porque empujen</b>: catalog siembra sus
+///     datos al arrancar (5º) y la cola de statistics aún no existe entonces —
+///     RabbitMQ descarta los mensajes (exchange sin binding, medido en B2 con
+///     los pedidos). La instantánea no depende del orden de arranque.
+///     🎓 Si un dueño no está disponible al arrancar, esa instantánea se omite
+///     y se reintenta en el próximo arranque (un fallo de proyección no debe
+///     tumbar el servicio).
 /// </summary>
 public static class ProyeccionInitializerExtensions {
     /// <summary>
     ///     Crea <c>statistics_db</c> si no existe y la siembra con una
-    ///     instantánea de catalog cuando está vacía.
+    ///     instantánea de los dueños cuando está vacía.
     /// </summary>
     /// <param name="app">Aplicación construida.</param>
     /// <param name="isDevelopment">En desarrollo se recrea la BD (como el resto).</param>
@@ -56,15 +58,21 @@ public static class ProyeccionInitializerExtensions {
             int proveedores = await db.Proveedores.AnyAsync()
                 ? 0
                 : await InstantaneaProveedoresAsync(scope);
+            int pedidos = await db.Pedidos.AnyAsync()
+                ? 0
+                : await InstantaneaPedidosAsync(scope);
+            int usuarios = await db.Usuarios.AnyAsync()
+                ? 0
+                : await InstantaneaUsuariosAsync(scope);
 
             logger.LogInformation(
-                "✅ Proyección de statistics lista ({Productos} productos, {Categorias} categorías y {Proveedores} proveedores importados)",
-                productos, categorias, proveedores);
+                "✅ Proyección de statistics lista ({Productos} productos, {Categorias} categorías, {Proveedores} proveedores, {Pedidos} pedidos y {Usuarios} usuarios importados)",
+                productos, categorias, proveedores, pedidos, usuarios);
         } catch (Exception ex) {
             // No bloquea el arranque: las vistas devolverán vacío hasta que
             // el dueño vuelva y se reintente en el próximo reinicio.
             logger.LogError(ex,
-                "No se pudo importar la instantánea de catalog (se reintenta en el próximo arranque)");
+                "No se pudo importar la instantánea (se reintenta en el próximo arranque)");
         }
     }
 
@@ -226,5 +234,81 @@ public static class ProyeccionInitializerExtensions {
 
         await db.SaveChangesAsync();
         return proveedores.Count;
+    }
+
+    /// <summary>
+    ///     Importa TODOS los pedidos visibles desde la ruta INTERNA de orders
+    ///     (B4 · slice pedidos y usuarios).
+    ///     🎓 Una sola llamada: la ruta interna devuelve el listado completo
+    ///     (la pública exige JWT y en el arranque no hay petición de la que
+    ///     reenviarlo — hallazgo de B3 aplicado aquí sin repetirlo).
+    /// </summary>
+    /// <param name="scope">Alcance DI del servicio.</param>
+    /// <returns>Pedidos importados.</returns>
+    private static async Task<int> InstantaneaPedidosAsync(IServiceScope scope) {
+        IOrdersApi ordersApi = scope.ServiceProvider.GetRequiredService<IOrdersApi>();
+        ProyeccionDbContext db = scope.ServiceProvider.GetRequiredService<ProyeccionDbContext>();
+
+        List<PedidoSnapshot> pedidos = await ordersApi.GetPedidosSnapshotAsync();
+
+        foreach (PedidoSnapshot dto in pedidos) {
+            var fila = new PedidoProyeccion {
+                Id = dto.Id,
+                UserId = dto.UserId,
+                Total = dto.Total,
+                Estado = dto.Estado,
+                IsDeleted = dto.IsDeleted,
+                CreatedAt = dto.CreatedAt,
+                // El DTO interno no trae UpdatedAt (mismo dato que en B2):
+                // se usa el alta, como hacía el mapeo viejo del servicio.
+                UpdatedAt = dto.CreatedAt
+            };
+
+            foreach (PedidoItemSnapshot linea in dto.Items ?? []) {
+                fila.Items.Add(new PedidoItemProyeccion {
+                    PedidoId = dto.Id,
+                    ProductoId = linea.ProductoId,
+                    NombreProducto = linea.NombreProducto,
+                    Cantidad = linea.Cantidad,
+                    Precio = linea.Precio,
+                    Subtotal = linea.Precio * linea.Cantidad
+                });
+            }
+
+            db.Pedidos.Add(fila);
+        }
+
+        await db.SaveChangesAsync();
+        return pedidos.Count;
+    }
+
+    /// <summary>
+    ///     Importa TODOS los usuarios visibles desde la ruta INTERNA de
+    ///     identity (B4 · slice pedidos y usuarios).
+    ///     🎓 La semilla de identity arranca en el 1º puesto — muy antes de que
+    ///     exista la cola de statistics — así que sus eventos se pierden y el
+    ///     backfill es obligatorio (misma lección que B1/B2/B3).
+    /// </summary>
+    /// <param name="scope">Alcance DI del servicio.</param>
+    /// <returns>Usuarios importados.</returns>
+    private static async Task<int> InstantaneaUsuariosAsync(IServiceScope scope) {
+        IUsersApi usersApi = scope.ServiceProvider.GetRequiredService<IUsersApi>();
+        ProyeccionDbContext db = scope.ServiceProvider.GetRequiredService<ProyeccionDbContext>();
+
+        List<UsuarioSnapshot> usuarios = await usersApi.GetUsuariosSnapshotAsync();
+
+        foreach (UsuarioSnapshot dto in usuarios) {
+            db.Usuarios.Add(new UsuarioProyeccion {
+                Id = dto.Id,
+                UserName = dto.UserName,
+                Email = null, // el DTO interno no lo trae; el evento sí
+                IsDeleted = false,
+                CreatedAt = dto.CreatedAt,
+                UpdatedAt = dto.CreatedAt
+            });
+        }
+
+        await db.SaveChangesAsync();
+        return usuarios.Count;
     }
 }

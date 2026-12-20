@@ -912,6 +912,77 @@ de B1/B2/B3.
 | Serial (`ConcurrentMessageLimit=1`) | ✅ | ✅ | ✅ | ✅ |
 | Sigue por Refit | mutaciones | mutaciones | pedidos/usuarios/histórico | **import** |
 
+### 39.13.5. B4b: statistics deja de preguntar por pedidos y usuarios
+
+El slice que quedó aplazado en B3. Hasta ahora `statistics` leía su catálogo de
+su copia, pero **seguía llamando por Refit a orders (todos los pedidos en cada
+vista) y a identity (todos los usuarios, paginados)**. Con este cierre, de las
+fuentes que cruzan sus 9 vistas solo queda **el histórico de precios** — y ese
+no se migra porque historical es CONSUMIDOR de eventos, no publica (será su
+slice cuando toque):
+
+```mermaid
+flowchart LR
+    subgraph ord["orders · dueño"]
+        OC["commands (6 publicaciones<br/>desde B2)"]
+    end
+    subgraph idn["identity · dueño"]
+        IC["SignUp · CreateUser · Update<br/>Delete · Avatar · OAuth<br/>(outbox de EF, P5)"]
+    end
+
+    OC -->|"ProyectarPedido"| B["RabbitMQ<br/>exchange fanout"]
+    IC -->|"ProyectarUsuario<br/>(NUEVO en B4b)"| B
+
+    subgraph st["statistics"]
+        Q["cola<br/>estadisticas-proyeccion"]
+        C["Estadisticas<br/>ProyeccionConsumer"]
+        DB[("statistics_db<br/>+ pedidos_proyeccion<br/>+ usuarios_proyeccion")]
+        Q --> C --> DB
+        CALC["EstadisticasCalculator<br/>(intocado)"] --> DB
+    end
+
+    B --> Q
+
+    style B fill:#e67e22,color:#fff
+    style DB fill:#27ae60,color:#fff
+    style IC fill:#16a085,color:#fff
+```
+
+**Identity se estrena como publicador.** Llevaba toda la serie publicando un
+solo mensaje (el email de bienvenida); ahora publica `ProyectarUsuario` en
+**todos los puntos de mutación** de una cuenta: signup público, alta por
+administrador, login externo que crea la cuenta, actualización, borrado lógico
+y avatar. El patrón es el mismo que en catalog (B1), con el matiz del outbox:
+**se publica ANTES del último `SaveChanges`** — con el outbox de EF, o la fila
+del mensaje nunca se guarda (el bug medido en B1). La contraseña nunca viaja
+en el mensaje.
+
+> 🎓 **Por qué publicar también en el avatar**, si no cambia ningún campo
+> proyectado: porque un espejo no debe depender de adivinar qué campos toca
+> cada comando. El upsert es idempotente — publicar el mismo estado es un
+> no-op barato; NO publicar y descubrir después que un campo sí cambiaba es
+> caro.
+
+**Copias LEAN, como en B3.** `usuarios_proyeccion` guarda solo lo que cruzan
+las vistas (clave, nombre, alta, borrado) y `pedidos_proyeccion` +
+`pedido_items_proyeccion` lo que necesita la calculadora (total, estado,
+líneas congeladas, fechas). Tres servicios, tres copias de tres formas — el
+contrato es uno y el espejo refleja **lo que cada servicio lee**.
+
+**Backfill por las rutas internas de siempre.** identity arranca el 1º y
+orders el 6º: sus siembras se publican con la cola de statistics aún
+inexistente → los eventos se pierden (la lección de B2, ya conocida). La
+instantánea se hace por `GET /internal/pedidos` (creada en B2) y
+`GET /internal/users/activos` (ya existía): sin JWT, sin problema de 401.
+Comprobación por tabla, reanudable, como en todos los slices.
+
+**Qué NO cambia:** el `EstadisticasCalculator` ni una línea — el repositorio
+construye los mismos `Pedido`/`Producto`/… que construía el mapeo de snapshots
+de Refit, así que los números de las 9 vistas salen idénticos. Y una limpieza
+de fondo: desaparecen del servicio los `Mapear` de pedidos, el bucle de
+paginación de usuarios y los dos clients Refit — que quedan vivos **solo**
+para el backfill, igual que `ICatalogApi` en B3.
+
 ---
 
 **Ver también**: [35 · Arquitectura de microservicios](35-arquitectura-microservicios.md) ·

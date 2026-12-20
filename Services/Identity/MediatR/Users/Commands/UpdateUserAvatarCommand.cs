@@ -1,4 +1,6 @@
+using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
+using MassTransit;
 using MediatR;
 using TiendaApi.Api.Dtos.Usuarios;
 using TiendaApi.Api.Errors;
@@ -22,7 +24,8 @@ public record UpdateUserAvatarCommand(long Id, string? AvatarUrl)
 /// </summary>
 public class UpdateUserAvatarCommandHandler(
     IUserRepository repository,
-    ICacheService cacheService)
+    ICacheService cacheService,
+    IPublishEndpoint publishEndpoint)
     : IRequestHandler<UpdateUserAvatarCommand, Result<UserDto, DomainError>> {
     /// <inheritdoc />
     public async Task<Result<UserDto, DomainError>> Handle(
@@ -33,6 +36,15 @@ public class UpdateUserAvatarCommandHandler(
         }
 
         user.Avatar = string.IsNullOrWhiteSpace(request.AvatarUrl) ? User.AVATAR_DEFAULT : request.AvatarUrl;
+
+        // Fase B: el avatar no cambia NINGÚN campo proyectado, pero todo punto
+        // de mutación del usuario publica — el espejo no debe depender de
+        // adivinar qué campos cambia cada comando.
+        await publishEndpoint.Publish(new ProyectarUsuario(
+            user.Id, user.UserName ?? string.Empty, user.Email, user.IsDeleted,
+            user.CreatedAt, user.UpdatedAt), cancellationToken);
+
+        // UpdateAsync → SaveChanges: usuario + outbox en la misma transacción.
         User updated = await repository.UpdateAsync(user);
         UserDto dto = updated.ToDto();
 

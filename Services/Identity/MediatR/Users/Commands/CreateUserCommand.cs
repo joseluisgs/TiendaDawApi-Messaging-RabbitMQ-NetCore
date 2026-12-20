@@ -1,8 +1,11 @@
+using BuildingBlocks.Messaging.Contracts;
 using CSharpFunctionalExtensions;
 using FluentValidation;
 using FluentValidation.Results;
+using MassTransit;
 using MediatR;
 using Microsoft.AspNetCore.Identity;
+using TiendaApi.Api.Data;
 using TiendaApi.Api.Dtos.Usuarios;
 using TiendaApi.Api.Errors;
 using TiendaApi.Api.Errors.Usuarios;
@@ -11,6 +14,7 @@ using TiendaApi.Api.Mappers;
 using TiendaApi.Api.Models;
 using TiendaApi.Api.Repositories.Usuarios;
 using TiendaApi.Api.Services.Cache;
+using ValidationResult = FluentValidation.Results.ValidationResult;
 
 namespace TiendaApi.Api.MediatR.Users.Commands;
 
@@ -29,7 +33,9 @@ public class CreateUserCommandHandler(
     IUserRepository repository,
     IValidator<RegisterDto> validator,
     IMediator mediator,
-    ICacheService cacheService)
+    ICacheService cacheService,
+    IPublishEndpoint publishEndpoint,
+    TiendaDbContext dbContext)
     : IRequestHandler<CreateUserCommand, Result<UserDto, DomainError>> {
     /// <inheritdoc />
     public async Task<Result<UserDto, DomainError>> Handle(
@@ -68,6 +74,14 @@ public class CreateUserCommandHandler(
         await cacheService.RemoveAsync($"usuarios:{user.Id}");
 
         await mediator.Publish(new UsuarioRegistradoNotification(dto), cancellationToken);
+
+        // Fase B: el alta publica su estado para la copia de statistics
+        // (outbox de EF: se compone el mensaje y se persiste la fila).
+        await publishEndpoint.Publish(new ProyectarUsuario(
+            user.Id, user.UserName ?? string.Empty, user.Email, user.IsDeleted,
+            user.CreatedAt, user.UpdatedAt), cancellationToken);
+        await dbContext.SaveChangesAsync(cancellationToken);
+
         return Result.Success<UserDto, DomainError>(dto);
     }
 }
